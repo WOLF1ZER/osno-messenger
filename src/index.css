@@ -177,6 +177,10 @@
   .logo-mono {
     filter: drop-shadow(0 0 18px rgb(var(--c-white) / 0.08));
   }
+    /* the logo image is white: in the light theme show it black */
+  [data-theme="light"] .logo-mono {
+    filter: invert(1);
+  }
   /* subtle space backdrop */
   .bg-space {
     background:
