@@ -416,7 +416,7 @@ const Messenger = () => {
       onBack={closeChat}
       onShowInfo={() => setInfoOpen((v) => !v)}
       onCall={(video) => callChat(activeChat, video)}
-      onSendText={(text, replyTo) => m.sendText(activeChat.id, text, replyTo)}
+      onSendText={(text, replyTo, preview) => m.sendText(activeChat.id, text, replyTo, preview)}
       onSendAudio={(audio, replyTo) => m.sendAudio(activeChat.id, audio, replyTo)}
       onSendVideoNote={(video, replyTo) => m.sendVideoNote(activeChat.id, video, replyTo)}
       onEditMessage={(msg, text) => m.editMessage(activeChat.id, msg, text)}

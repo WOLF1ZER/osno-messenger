@@ -4,6 +4,7 @@ import { FiFileText, FiDownload, FiCornerUpLeft, FiCornerUpRight, FiSmile, FiLoc
 import { IoCheckmarkDone, IoCheckmark, IoTimeOutline, IoAlertCircleOutline } from "react-icons/io5";
 import AudioMessage from "./AudioMessage";
 import VideoNoteMessage from "./VideoNoteMessage";
+import LinkPreview, { LinkifiedText } from "./LinkPreview";
 import { formatBytes, formatClock, messagePreview, truncateMiddle } from "../../lib/format";
 import { useFileUrl } from "../../lib/useFileUrl";
 
@@ -163,9 +164,13 @@ const MessageBubble = ({
         } ${highlighted ? "ring-2 ring-white/80 ring-offset-2 ring-offset-black transition-shadow" : ""}`}
       >
         {message.forwardedFrom && (
-          <p className={`flex items-center gap-1.5 text-[12px] italic mb-1 ${isImage ? "px-2.5 pt-1" : ""} ${mine && !isVideo ? "text-black/55" : "text-ink-400"}`}>
-            <FiCornerUpRight size={12} className="shrink-0" />
-            <span className="truncate">{fwName ? `Forwarded from ${fwName}` : "Forwarded"}</span>
+          <p
+            className={`text-[12px] italic mb-1 pr-1.5 whitespace-nowrap overflow-hidden text-ellipsis ${isImage ? "px-2.5 pt-1" : ""} ${
+              mine && !isVideo ? "text-black/55" : "text-ink-400"
+            }`}
+          >
+            <FiCornerUpRight size={12} className="inline-block align-[-1px] mr-1.5" />
+            {fwName ? `Forwarded from ${fwName}` : "Forwarded"}
           </p>
         )}
         {message.replyTo && (
@@ -178,7 +183,12 @@ const MessageBubble = ({
         )}
 
         {!locked && message.type === "text" && (
-          <p className="whitespace-pre-wrap break-words leading-relaxed text-[15px]">{message.text}</p>
+          <>
+            <p className="whitespace-pre-wrap break-words leading-relaxed text-[15px]">
+              <LinkifiedText text={message.text} mine={mine} />
+            </p>
+            {message.linkPreview && <LinkPreview preview={message.linkPreview} mine={mine} />}
+          </>
         )}
 
         {!locked && message.type === "audio" && (

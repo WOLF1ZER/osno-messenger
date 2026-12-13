@@ -2,6 +2,8 @@ import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { FiPaperclip, FiSmile, FiMic, FiArrowUp, FiCornerUpLeft, FiX, FiVideo, FiEdit2, FiCheck } from "react-icons/fi";
 import { messagePreview } from "../../lib/format";
 import { useResolvedTheme } from "../../lib/theme";
+import LinkPreview from "./LinkPreview";
+import { fetchLinkPreview, firstUrl, previewsEnabled } from "../../lib/linkPreview";
 
 // The emoji picker is large; load it only when first opened.
 const EmojiPicker = lazy(() => import("emoji-picker-react"));
@@ -33,6 +35,10 @@ const writeStore = (key, value) => {
 const Composer = ({ onSendText, onAttach, onRecord, disabled, replyTo, onCancelReply, editing, onSaveEdit, onCancelEdit }) => {
   const uiTheme = useResolvedTheme();
   const [text, setText] = useState("");
+  // link preview for the first link in the box (made here, sent inside the encrypted message)
+  const [lp, setLp] = useState(null); // { url, data, loading }
+  const lpUrlRef = useRef(null);
+  const dismissedLinks = useRef(new Set());
   const [mode, setMode] = useState(() => (readStore(MODE_KEY, "audio") === "video" ? "video" : "audio"));
   const [hint, setHint] = useState("");
   const holdTimer = useRef(null);
@@ -90,6 +96,32 @@ const Composer = ({ onSendText, onAttach, onRecord, disabled, replyTo, onCancelR
     onCancelEdit?.();
   };
 
+  const typedUrl = editing ? null : firstUrl(text);
+  useEffect(() => {
+    if (!typedUrl || !previewsEnabled() || dismissedLinks.current.has(typedUrl)) {
+      lpUrlRef.current = null;
+      setLp(null);
+      return;
+    }
+    if (lpUrlRef.current === typedUrl) return;
+    let alive = true;
+    const t = setTimeout(async () => {
+      lpUrlRef.current = typedUrl;
+      setLp({ url: typedUrl, loading: true });
+      const data = await fetchLinkPreview(typedUrl).catch(() => null);
+      if (!alive) return;
+      if (data) setLp({ url: typedUrl, data });
+      else {
+        dismissedLinks.current.add(typedUrl); // nothing to show for this link
+        setLp(null);
+      }
+    }, 700);
+    return () => {
+      alive = false;
+      clearTimeout(t);
+    };
+  }, [typedUrl]);
+
   // auto-grow textarea
   useEffect(() => {
     const el = inputRef.current;
@@ -107,7 +139,10 @@ const Composer = ({ onSendText, onAttach, onRecord, disabled, replyTo, onCancelR
       return;
     }
     if (!value) return;
-    onSendText(value);
+    const preview = lp?.data && lp.url === firstUrl(value) ? lp.data : undefined;
+    onSendText(value, preview);
+    lpUrlRef.current = null;
+    setLp(null);
     setText("");
     setEmojiOpen(false);
     inputRef.current?.focus();
@@ -176,6 +211,20 @@ const Composer = ({ onSendText, onAttach, onRecord, disabled, replyTo, onCancelR
           <button onClick={cancelEdit} className="icon-btn w-8 h-8 shrink-0" aria-label="Cancel editing">
             <FiX size={16} />
           </button>
+        </div>
+      )}
+      {lp && !editing && (
+        <div className="mb-2 max-w-md animate-fade-up">
+          <LinkPreview
+            preview={lp.data}
+            loading={lp.loading}
+            compact
+            onRemove={() => {
+              dismissedLinks.current.add(lp.url);
+              lpUrlRef.current = null;
+              setLp(null);
+            }}
+          />
         </div>
       )}
       {replyTo && !editing && (

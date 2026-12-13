@@ -388,7 +388,7 @@ const Conversation = ({
             if (m) onEditMessage?.(m, text);
           }}
           onCancelEdit={() => setEditing(null)}
-          onSendText={(text) => onSendText(text, takeReply())}
+          onSendText={(text, preview) => onSendText(text, takeReply(), preview)}
           onAttach={() => setFilesOpen(true)}
           onRecord={(mode, opts) => setRecorder({ mode, autoStart: !!opts?.autoStart })}
         />
