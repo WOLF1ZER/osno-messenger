@@ -3,6 +3,7 @@ import { supabase } from "./supabase";
 import * as api from "./api";
 import * as e2ee from "./e2ee";
 import { getPlainBlob } from "./useFileUrl";
+import { firstUrl } from "./linkPreview";
 import { formatLastSeen, uuid } from "./format";
 import { playMessagePing } from "./sounds";
 
@@ -314,6 +315,7 @@ export const useMessenger = (me) => {
         }
         const payload = { t: draft.text ?? draft.caption ?? undefined, fn: draft.fileName, mt: draft.mimeType, d: draft.duration };
         if (draft.forwardedFrom) payload.fw = draft.forwardedFrom;
+        if (draft.linkPreview) payload.lp = draft.linkPreview; // inside the encryption
         let filePath = null;
         if (file) {
           const sealedFile = await e2ee.encryptFile(file);
@@ -346,7 +348,7 @@ export const useMessenger = (me) => {
     [myId, upsertMessages, fail],
   );
 
-  const sendText = (chatId, text, replyTo) => send(chatId, { type: "text", text, replyTo });
+  const sendText = (chatId, text, replyTo, linkPreview) => send(chatId, { type: "text", text, replyTo, linkPreview });
 
   const sendAudio = (chatId, { blob, url, duration }, replyTo) => {
     const ext = (blob.type.split("/")[1] || "webm").split(";")[0];
@@ -422,6 +424,7 @@ export const useMessenger = (me) => {
             duration: m.duration,
             localUrl: file ? URL.createObjectURL(file) : undefined,
             forwardedFrom: showSender ? origin : { n: null },
+            linkPreview: m.linkPreview ?? undefined,
           },
           file,
         );
@@ -446,6 +449,9 @@ export const useMessenger = (me) => {
       const { recipients } = await e2ee.recipientsFor(chat?.memberIds ?? [myId]);
       const src = original ?? message;
       const payload = { t: body || undefined, fn: src.fileName, mt: src.mimeType, d: src.duration, fk: src.fileKey, fiv: src.fileIv, fv: src.fileFormat };
+      // keep the link preview only while the edited text still has the same link
+      if (src.linkPreview?.u && firstUrl(body) === src.linkPreview.u) payload.lp = src.linkPreview;
+      if (src.forwardedFrom) payload.fw = src.forwardedFrom;
       await api.editMessage(id, await e2ee.sealMessage({ chatId, messageId: id, recipients, payload }));
     } catch (e) {
       if (original) upsertMessages(chatId, [{ ...original, pending: false }]);

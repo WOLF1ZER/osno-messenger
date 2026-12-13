@@ -183,7 +183,8 @@ export const openRow = async (row) => {
     _fk: result.fk,
     _fiv: result.fiv,
     _fv: result.fv ?? 1, // file format (2 = size-padded)
-    _fw: result.fw ?? null, // "forwarded from" (inside the encryption, so the server can't see it)
+    _fw: result.fw ?? null,
+    _lp: result.lp ?? null, // link preview made by the sender (inside the encryption) // "forwarded from" (inside the encryption, so the server can't see it)
     _e2ee: "ok",
   };
 };
