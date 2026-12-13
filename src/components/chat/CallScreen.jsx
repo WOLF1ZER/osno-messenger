@@ -308,16 +308,7 @@ const CallScreen = ({ call, title, avatarUser, people, onAccept, onDecline, onHa
             <FiMicOff size={14} /> {awayText}
           </p>
         )}
-        {inRoom && lk.resumedNotice && (
-          <p className="mt-4 max-w-sm px-4 py-2 rounded-full bg-white/10 border border-white/20 text-sm text-white animate-fade-up">
-            Your mic was paused while OSNO was in the background
-          </p>
-        )}
-        {inRoom && lk.isIOS && !awayText && !lk.resumedNotice && (
-          <p className="mt-3 max-w-xs text-[12px] leading-snug text-ink-400">
-            Keep OSNO open — on iPhone, leaving the app pauses your mic
-          </p>
-        )}
+        
         {inRoom && lk.audioBlocked && (
           <button
             onClick={() => {
