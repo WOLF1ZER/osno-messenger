@@ -1,3 +1,4 @@
+
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 // fonts are bundled with the app (no Google Fonts requests that reveal users' IPs)
