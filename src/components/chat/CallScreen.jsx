@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { motion } from "framer-motion";
-import { FiMic, FiMicOff, FiVolume2, FiPhoneOff, FiPhone, FiVideo, FiVideoOff, FiUsers, FiMessageSquare, FiRefreshCw, FiSmartphone, FiMaximize2, FiMonitor, FiXCircle } from "react-icons/fi";
+import { FiMic, FiMicOff, FiVolume2, FiPhoneOff, FiPhone, FiVideo, FiVideoOff, FiUsers, FiMessageSquare, FiRefreshCw, FiSmartphone, FiMaximize2, FiMonitor, FiXCircle, FiLock } from "react-icons/fi";
 import { playEndTone, startRingback, startRingtone, unlockAudio } from "../../lib/sounds";
 import Avatar from "../ui/Avatar";
 import DisplayName from "../ui/DisplayName";
@@ -117,7 +117,14 @@ const CallScreen = ({ call, title, avatarUser, people, onAccept, onDecline, onHa
   const [minimized, setMinimized] = useState(false);
   const incomingRinging = call.direction === "incoming" && call.status === "ringing";
   const inRoom = call.direction === "outgoing" || call.status === "active";
-  const lk = useLiveKitRoom({ callId: call.id, enabled: inRoom, video: call.video });
+  const lk = useLiveKitRoom({
+    callId: call.id,
+    enabled: inRoom,
+    video: call.video,
+    chatId: call.chatId,
+    callerId: call.callerId,
+    keyEnvelope: call.e2ee,
+  });
   useWakeLock(true); // keep the screen on (no dimming / auto-lock) for the whole call
   const live = lk.peerJoined;
 
@@ -266,6 +273,12 @@ const CallScreen = ({ call, title, avatarUser, people, onAccept, onDecline, onHa
           {call.isGroup ? "Group" : "OSNO"} {call.video ? "video" : "voice"}
           {showGrid && ` · ${lk.participants.length} in call`}
         </p>
+        {inRoom && lk.encrypted && (
+          <p className="-mt-1 mb-2 flex items-center gap-1.5 text-[11px] text-ink-300" title="Audio, video and screen are encrypted on your devices; the call server can't see or hear them.">
+            <FiLock size={11} /> End-to-end encrypted
+            {lk.remotes.some((p) => !p.encrypted) && live && <span className="text-white"> · waiting for everyone&apos;s encryption…</span>}
+          </p>
+        )}
         {!compactHeader && (
           <div className="relative grid place-items-center">
             {!live &&

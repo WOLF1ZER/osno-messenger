@@ -113,7 +113,7 @@ export const useMessenger = (me) => {
     if (!userId || !at) return;
     setPeople((prev) => {
       const u = prev[userId];
-      if (!u || (u.lastSeen ?? 0) >= at) return prev;
+      if (!u || u.showLastSeen === false || (u.lastSeen ?? 0) >= at) return prev; // respect "hide last seen"
       return { ...prev, [userId]: { ...u, lastSeen: at } };
     });
   }, []);
@@ -320,6 +320,7 @@ export const useMessenger = (me) => {
           filePath = await api.uploadChatFile(chatId, id, sealedFile.blob, "file.bin");
           payload.fk = sealedFile.fk;
           payload.fiv = sealedFile.fiv;
+          payload.fv = sealedFile.fv;
         }
         const enc = await e2ee.sealMessage({ chatId, messageId: id, recipients, payload });
         const row = await api.insertMessage({
@@ -330,7 +331,7 @@ export const useMessenger = (me) => {
           body: null,
           file_path: filePath,
           file_name: null,
-          file_size: file ? file.size : null,
+          file_size: null, // the stored (padded) file is all the server needs to know about
           mime_type: null,
           duration: null,
           reply_to: draft.replyTo ?? null,
@@ -444,7 +445,7 @@ export const useMessenger = (me) => {
       const chat = chatsRef.current.find((c) => c.id === chatId);
       const { recipients } = await e2ee.recipientsFor(chat?.memberIds ?? [myId]);
       const src = original ?? message;
-      const payload = { t: body || undefined, fn: src.fileName, mt: src.mimeType, d: src.duration, fk: src.fileKey, fiv: src.fileIv };
+      const payload = { t: body || undefined, fn: src.fileName, mt: src.mimeType, d: src.duration, fk: src.fileKey, fiv: src.fileIv, fv: src.fileFormat };
       await api.editMessage(id, await e2ee.sealMessage({ chatId, messageId: id, recipients, payload }));
     } catch (e) {
       if (original) upsertMessages(chatId, [{ ...original, pending: false }]);
@@ -631,34 +632,30 @@ export const useMessenger = (me) => {
   }, [myId, loadChats, upsertMessages, ensurePeople, applyReaction, resync, setReceipt, markReadIfVisible, dropHistory]);
 
   // ---------------- presence: who is online ----------------
-  // "Online" = the app is on screen. Leaving the screen (or closing the app) updates "last seen".
+  // "Online" = the app is on screen. Each person announces themselves on their own private channel
+  // ("presence:<id>"); only people who share a chat with them may listen (server rules), and nobody
+  // can see people who hide their last seen. Leaving the screen updates "last seen".
+  const hidePresence = me?.showLastSeen === false;
   useEffect(() => {
     if (!myId) return;
-    const channel = supabase.channel("online", { config: { presence: { key: myId } } });
-    let current = new Set();
+    const channel = supabase.channel(`presence:${myId}`, { config: { private: true, presence: { key: myId } } });
     let subscribed = false;
-    channel
-      .on("presence", { event: "sync" }, () => {
-        const next = new Set(Object.keys(channel.presenceState()));
-        const now = Date.now();
-        for (const id of current) if (!next.has(id)) bumpLastSeen(id, now); // just went offline
-        for (const id of next) bumpLastSeen(id, now); // online right now
-        current = next;
-        setOnline(next);
-      })
-      .subscribe((status) => {
-        subscribed = status === "SUBSCRIBED";
-        if (subscribed && document.visibilityState === "visible") channel.track({ at: Date.now() });
-      });
+    const announce = () => {
+      if (!subscribed) return;
+      if (!hidePresence && document.visibilityState === "visible") channel.track({ at: Date.now() });
+      else channel.untrack();
+    };
+    channel.subscribe((status) => {
+      subscribed = status === "SUBSCRIBED";
+      announce();
+    });
 
-    const touch = () => api.touchLastSeen(myId);
+    const touch = () => !hidePresence && api.touchLastSeen(myId);
     if (document.visibilityState === "visible") touch();
     const t = setInterval(() => document.visibilityState === "visible" && touch(), 60_000);
     const onVisibility = () => {
       touch();
-      if (!subscribed) return;
-      if (document.visibilityState === "visible") channel.track({ at: Date.now() });
-      else channel.untrack();
+      announce();
     };
     document.addEventListener("visibilitychange", onVisibility);
     window.addEventListener("pagehide", touch);
@@ -668,7 +665,33 @@ export const useMessenger = (me) => {
       window.removeEventListener("pagehide", touch);
       supabase.removeChannel(channel);
     };
-  }, [myId, bumpLastSeen]);
+  }, [myId, hidePresence]);
+
+  // listen to the people I share chats with (max 80)
+  const contactKey = useMemo(
+    () => [...new Set(chats.flatMap((c) => c.memberIds ?? []))].filter((id) => id && id !== myId).sort().slice(0, 80).join(","),
+    [chats, myId],
+  );
+  useEffect(() => {
+    if (!myId || !contactKey) return;
+    const onlineNow = new Set();
+    const channels = contactKey.split(",").map((id) => {
+      const ch = supabase.channel(`presence:${id}`, { config: { private: true } });
+      ch.on("presence", { event: "sync" }, () => {
+        const isOn = Object.keys(ch.presenceState()).length > 0;
+        const was = onlineNow.has(id);
+        if (isOn) onlineNow.add(id);
+        else onlineNow.delete(id);
+        if (isOn || was) bumpLastSeen(id, Date.now()); // online now / just went offline
+        if (isOn !== was) setOnline(new Set(onlineNow));
+      }).subscribe();
+      return ch;
+    });
+    return () => {
+      channels.forEach((ch) => supabase.removeChannel(ch));
+      setOnline(new Set());
+    };
+  }, [myId, contactKey, bumpLastSeen]);
 
   // people with a live status string
   const users = useMemo(() => {

@@ -148,6 +148,21 @@ export const openBackup = async (backup, recoveryKey, userId) => {
   return { ...priv, encPub: ep, sigPub: sp, fp: await fingerprint(ep, sp) };
 };
 
+// ---------- size padding (hides how long a message / file really is) ----------
+
+/** Message payloads: 256 bytes minimum, then powers of two up to 4 KB, then 4 KB steps. */
+export const paddedMessageSize = (n) => (n <= 256 ? 256 : n <= 4096 ? 2 ** Math.ceil(Math.log2(n)) : Math.ceil(n / 4096) * 4096);
+/** Files: powers of two (min 1 KB) up to 1 MB, then 1 MB steps. */
+export const paddedFileSize = (n) => (n <= 1024 ? 1024 : n <= 1 << 20 ? 2 ** Math.ceil(Math.log2(n)) : Math.ceil(n / (1 << 20)) * (1 << 20));
+
+// JSON allows trailing spaces, so padded payloads still parse as-is
+const padJson = (payload) => {
+  const bytes = enc.encode(JSON.stringify(payload));
+  const out = new Uint8Array(paddedMessageSize(bytes.length)).fill(0x20);
+  out.set(bytes);
+  return out;
+};
+
 // ---------- message envelopes ----------
 const aadFor = ({ chatId, messageId, senderId }) => enc.encode(`osno/v1/msg|${chatId}|${messageId}|${senderId}`);
 
@@ -182,7 +197,7 @@ export const seal = async (payload, recipients, ctx, sender) => {
   const cek = randomBytes(32);
   const iv = randomBytes(12);
   const contentKey = await subtle.importKey("raw", cek, "AES-GCM", false, ["encrypt"]);
-  const ct = await subtle.encrypt({ name: "AES-GCM", iv, additionalData: aad }, contentKey, enc.encode(JSON.stringify(payload)));
+  const ct = await subtle.encrypt({ name: "AES-GCM", iv, additionalData: aad }, contentKey, padJson(payload));
 
   const eph = await subtle.generateKey(P256, true, ["deriveBits"]);
   const epk = b64(await subtle.exportKey("raw", eph.publicKey));
@@ -236,19 +251,30 @@ export const open = async (envelope, ctx, me, senderSigPub) => {
 
 // ---------- files ----------
 
-/** Encrypt file bytes with a fresh key. Returns the ciphertext blob + the key material for the payload. */
+/**
+ * Encrypt file bytes with a fresh key. Format 2: [8-byte real length][file][zero padding], so the
+ * stored size only shows a rough size class. Returns the ciphertext blob + key material for the payload.
+ */
 export const encryptFile = async (blob) => {
   const key = randomBytes(32);
   const iv = randomBytes(12);
   const k = await subtle.importKey("raw", key, "AES-GCM", false, ["encrypt"]);
-  const ct = await subtle.encrypt({ name: "AES-GCM", iv, additionalData: enc.encode("osno/v1/file") }, k, await blob.arrayBuffer());
-  return { blob: new Blob([ct], { type: "application/octet-stream" }), fk: b64(key), fiv: b64(iv) };
+  const data = new Uint8Array(await blob.arrayBuffer());
+  const framed = new Uint8Array(paddedFileSize(data.length + 8));
+  new DataView(framed.buffer).setBigUint64(0, BigInt(data.length));
+  framed.set(data, 8);
+  const ct = await subtle.encrypt({ name: "AES-GCM", iv, additionalData: enc.encode("osno/v2/file") }, k, framed);
+  return { blob: new Blob([ct], { type: "application/octet-stream" }), fk: b64(key), fiv: b64(iv), fv: 2 };
 };
 
-export const decryptFile = async (bytes, fk, fiv, type = "application/octet-stream") => {
+export const decryptFile = async (bytes, fk, fiv, type = "application/octet-stream", fv = 1) => {
   const k = await subtle.importKey("raw", unb64(fk), "AES-GCM", false, ["decrypt"]);
-  const plain = await subtle.decrypt({ name: "AES-GCM", iv: unb64(fiv), additionalData: enc.encode("osno/v1/file") }, k, bytes);
-  return new Blob([plain], { type });
+  const aad = enc.encode(fv === 2 ? "osno/v2/file" : "osno/v1/file");
+  const plain = new Uint8Array(await subtle.decrypt({ name: "AES-GCM", iv: unb64(fiv), additionalData: aad }, k, bytes));
+  if (fv !== 2) return new Blob([plain], { type });
+  const len = Number(new DataView(plain.buffer).getBigUint64(0));
+  if (len > plain.length - 8) throw new Error("Corrupt file");
+  return new Blob([plain.subarray(8, 8 + len)], { type });
 };
 
 // ---------- safety numbers ----------

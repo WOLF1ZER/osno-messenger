@@ -1,7 +1,7 @@
 /* OSNO service worker: offline app shell + push notifications. */
 import { precacheAndRoute, cleanupOutdatedCaches, createHandlerBoundToURL } from "workbox-precaching";
 import { NavigationRoute, registerRoute } from "workbox-routing";
-import { CacheFirst, StaleWhileRevalidate } from "workbox-strategies";
+import { CacheFirst } from "workbox-strategies";
 import { ExpirationPlugin } from "workbox-expiration";
 
 // ---------- app shell ----------
@@ -11,12 +11,6 @@ cleanupOutdatedCaches();
 // every page load serves the cached index.html (single-page app), so the app opens offline
 registerRoute(new NavigationRoute(createHandlerBoundToURL("/index.html")));
 
-// Google Fonts
-registerRoute(({ url }) => url.origin === "https://fonts.googleapis.com", new StaleWhileRevalidate({ cacheName: "google-fonts-css" }));
-registerRoute(
-  ({ url }) => url.origin === "https://fonts.gstatic.com",
-  new CacheFirst({ cacheName: "google-fonts", plugins: [new ExpirationPlugin({ maxEntries: 20, maxAgeSeconds: 60 * 60 * 24 * 365 })] }),
-);
 
 // public avatars from Supabase storage
 registerRoute(

@@ -27,7 +27,7 @@ const getUrl = (path) => {
 const plainCache = new Map(); // path -> objectURL | Promise
 const MAX_PLAIN = 150;
 
-const getPlainUrl = (path, fileKey, fileIv, mimeType) => {
+const getPlainUrl = (path, fileKey, fileIv, mimeType, fileFormat) => {
   const hit = plainCache.get(path);
   if (hit) return hit instanceof Promise ? hit : Promise.resolve(hit);
   const p = getUrl(path)
@@ -36,7 +36,7 @@ const getPlainUrl = (path, fileKey, fileIv, mimeType) => {
       if (!res.ok) throw new Error(`download failed (${res.status})`);
       return res.arrayBuffer();
     })
-    .then((bytes) => decryptFile(bytes, fileKey, fileIv, mimeType || "application/octet-stream"))
+    .then((bytes) => decryptFile(bytes, fileKey, fileIv, mimeType || "application/octet-stream", fileFormat))
     .then((blob) => {
       const url = URL.createObjectURL(blob);
       plainCache.set(path, url);
@@ -57,11 +57,11 @@ const getPlainUrl = (path, fileKey, fileIv, mimeType) => {
 
 /** The original (decrypted) file of a message, e.g. to forward it. */
 export const getPlainBlob = async (message) => {
-  const { localUrl, filePath, fileKey, fileIv, mimeType } = message;
+  const { localUrl, filePath, fileKey, fileIv, mimeType, fileFormat } = message;
   if (localUrl) return (await fetch(localUrl)).blob();
   if (!filePath) throw new Error("This message has no file.");
   const bytes = await (await fetch(await getUrl(filePath))).arrayBuffer();
-  return fileKey ? decryptFile(bytes, fileKey, fileIv, mimeType || "application/octet-stream") : new Blob([bytes], { type: mimeType || "" });
+  return fileKey ? decryptFile(bytes, fileKey, fileIv, mimeType || "application/octet-stream", fileFormat) : new Blob([bytes], { type: mimeType || "" });
 };
 
 const cachedNow = (path, encrypted) => {
@@ -76,20 +76,20 @@ const cachedNow = (path, encrypted) => {
 
 /** URL for a message's file: the local preview while uploading, otherwise a (decrypted) URL. */
 export const useFileUrl = (message) => {
-  const { localUrl, filePath, fileKey, fileIv, mimeType } = message ?? {};
+  const { localUrl, filePath, fileKey, fileIv, mimeType, fileFormat } = message ?? {};
   const [url, setUrl] = useState(() => localUrl ?? cachedNow(filePath, Boolean(fileKey)));
 
   useEffect(() => {
     if (localUrl) return setUrl(localUrl);
     if (!filePath) return;
     let alive = true;
-    (fileKey ? getPlainUrl(filePath, fileKey, fileIv, mimeType) : getUrl(filePath))
+    (fileKey ? getPlainUrl(filePath, fileKey, fileIv, mimeType, fileFormat) : getUrl(filePath))
       .then((u) => alive && setUrl(u))
       .catch((e) => console.error("Could not load file", e));
     return () => {
       alive = false;
     };
-  }, [localUrl, filePath, fileKey, fileIv, mimeType]);
+  }, [localUrl, filePath, fileKey, fileIv, mimeType, fileFormat]);
 
   return url;
 };

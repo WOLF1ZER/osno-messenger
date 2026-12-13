@@ -182,12 +182,37 @@ export const openRow = async (row) => {
     duration: result.d ?? row.duration,
     _fk: result.fk,
     _fiv: result.fiv,
+    _fv: result.fv ?? 1, // file format (2 = size-padded)
     _fw: result.fw ?? null, // "forwarded from" (inside the encryption, so the server can't see it)
     _e2ee: "ok",
   };
 };
 
 export const openRows = (rows) => Promise.all((rows ?? []).map(openRow));
+
+// ---------------- calls ----------------
+
+/**
+ * New call: a random 256-bit media key, locked for every chat member (like a message) and signed
+ * by the caller. The envelope is stored with the call; the call server never sees the key.
+ * -> { envelope, missing: [userId] }
+ */
+export const sealCallKey = async ({ chatId, callId, memberIds }) => {
+  const { recipients, missing } = await recipientsFor(memberIds);
+  const key = C.randomBytes(32);
+  const envelope = await sealMessage({ chatId, messageId: callId, recipients, payload: { purpose: "call", ck: C.b64(key) } });
+  return { envelope, key: key.buffer, missing };
+};
+
+/** Unlock a call's media key (verifies it was really sent by the caller). -> ArrayBuffer */
+export const openCallKey = async ({ envelope, chatId, callId, callerId }) => {
+  if (!envelope) throw new Error("This call isn't encrypted.");
+  const row = await openRow({ id: callId, chat_id: chatId, sender_id: callerId, enc: envelope });
+  if (row._e2ee !== "ok") throw new Error("Couldn't unlock this call's encryption key on this device.");
+  const payload = decrypted.get(`${callId}:${envelope.sig}`);
+  if (payload?.purpose !== "call" || !payload.ck) throw new Error("Invalid call key.");
+  return C.unb64(payload.ck).buffer;
+};
 
 export const { encryptFile, decryptFile } = C;
 

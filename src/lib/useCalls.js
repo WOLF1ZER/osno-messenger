@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { supabase } from "./supabase";
 import * as api from "./api";
+import * as e2ee from "./e2ee";
+import { uuid } from "./format";
 
 const RING_TIMEOUT_MS = 35_000;
 const FINAL = ["ended", "missed", "declined", "cancelled"];
@@ -59,6 +61,8 @@ export const useCalls = ({ me, ensurePeople, fail }) => {
         id: row.id,
         chatId: row.chat_id,
         peerId: row.caller_id,
+        callerId: row.caller_id,
+        e2ee: row.e2ee ?? null,
         isGroup: row.is_group,
         video: row.video,
         direction: "incoming",
@@ -125,18 +129,25 @@ export const useCalls = ({ me, ensurePeople, fail }) => {
   }, [myId, upsertRow, finishLocal, isForMe, ringIfIncoming]);
 
   const startCall = useCallback(
-    async ({ chatId, peerId, video = false, isGroup = false }) => {
+    async ({ chatId, peerId, video = false, isGroup = false, memberIds }) => {
       if (currentRef.current) return;
       try {
+        // end-to-end encrypted call: a fresh media key, locked for everyone in the chat
+        const id = uuid();
+        const members = memberIds?.length ? memberIds : [myId, peerId].filter(Boolean);
+        const { envelope, missing } = await e2ee.sealCallKey({ chatId, callId: id, memberIds: members });
+        if (!isGroup && missing.length) throw new Error("They need to open the latest version of OSNO once before you can call them.");
         const row = await api.createCall({
+          id,
           chat_id: chatId,
           caller_id: myId,
           callee_id: isGroup ? null : peerId,
           is_group: isGroup,
           video,
+          e2ee: envelope,
         });
         upsertRow(row);
-        setCurrent({ id: row.id, chatId, peerId, isGroup, video, direction: "outgoing", status: "ringing" });
+        setCurrent({ id: row.id, chatId, peerId, callerId: myId, e2ee: envelope, isGroup, video, direction: "outgoing", status: "ringing" });
         clearTimeout(ringTimer.current);
         ringTimer.current = setTimeout(async () => {
           if (currentRef.current?.id === row.id && currentRef.current.status === "ringing") {
@@ -170,6 +181,8 @@ export const useCalls = ({ me, ensurePeople, fail }) => {
       id: call.id,
       chatId: call.chatId,
       peerId: call.callerId,
+      callerId: call.callerId,
+      e2ee: call.e2ee,
       isGroup: true,
       video: call.video,
       direction: "incoming",

@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Room, RoomEvent, Track } from "livekit-client";
+import { ExternalE2EEKeyProvider, Room, RoomEvent, Track, isE2EESupported } from "livekit-client";
+import E2EEWorker from "livekit-client/e2ee-worker?worker";
+import { openCallKey } from "./e2ee";
 import { LIVEKIT_URL } from "./supabase";
 import { getLivekitToken } from "./api";
 
@@ -23,6 +25,7 @@ const snapshot = (p, isLocal, speakers) => {
     isLocal,
     videoTrack: cam?.track && !cam.isMuted ? cam.track : null,
     screenTrack: screen?.track && !screen.isMuted ? screen.track : null,
+    encrypted: Boolean(p.isEncrypted),
     micOn: Boolean(mic?.track) && !mic.isMuted,
     speaking: speakers.has(p.identity),
   };
@@ -33,7 +36,7 @@ const snapshot = (p, isLocal, speakers) => {
  * with their video tracks. Remote audio is played through hidden <audio> elements.
  * `enabled` = true once we should be in the room (caller: immediately; others: after joining).
  */
-export const useLiveKitRoom = ({ callId, enabled, video }) => {
+export const useLiveKitRoom = ({ callId, enabled, video, chatId, callerId, keyEnvelope }) => {
   const roomRef = useRef(null);
   const audioContainerRef = useRef(null);
   const [state, setState] = useState("idle"); // idle | connecting | connected | error
@@ -41,6 +44,7 @@ export const useLiveKitRoom = ({ callId, enabled, video }) => {
   const [micOn, setMicOn] = useState(true);
   const [camOn, setCamOn] = useState(video);
   const [screenOn, setScreenOn] = useState(false);
+  const [encrypted, setEncrypted] = useState(false); // end-to-end encryption is on for this call
   const [speakerOn, setSpeakerOn] = useState(true);
   const [error, setError] = useState(null);
   const [audioBlocked, setAudioBlocked] = useState(false); // browser autoplay policy blocked call sound
@@ -67,10 +71,16 @@ export const useLiveKitRoom = ({ callId, enabled, video }) => {
     let cancelled = false;
     let speakers = new Set();
     const container = audioContainerRef.current;
+    // End-to-end encryption: audio, video and screen are encrypted on this device with the call's
+    // key (which only the chat members can unlock); the call server only relays scrambled frames.
+    const supportsE2EE = isE2EESupported();
+    const keyProvider = supportsE2EE ? new ExternalE2EEKeyProvider() : null;
+    const worker = supportsE2EE ? new E2EEWorker() : null;
     const room = new Room({
       adaptiveStream: true,
       dynacast: true,
       audioCaptureDefaults: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+      ...(keyProvider && { e2ee: { keyProvider, worker } }),
     });
     roomRef.current = room;
 
@@ -139,11 +149,23 @@ export const useLiveKitRoom = ({ callId, enabled, video }) => {
           return next;
         }),
       )
+      .on(RoomEvent.EncryptionError, (err) => {
+        console.warn("call encryption", err);
+        if (!cancelled) setError("Someone's audio or video couldn't be decrypted. They may need to rejoin the call.");
+      })
+      .on(RoomEvent.ParticipantEncryptionStatusChanged, refresh)
       .on(RoomEvent.Disconnected, () => !cancelled && setState("idle"));
 
     (async () => {
       try {
         setState("connecting");
+        if (!keyProvider) {
+          throw new Error("This browser can't make end-to-end encrypted calls. Please update it, or use Chrome, Safari or Firefox.");
+        }
+        const key = await openCallKey({ envelope: keyEnvelope, chatId, callId, callerId });
+        await keyProvider.setKey(key);
+        await room.setE2EEEnabled(true);
+        if (!cancelled) setEncrypted(true);
         const { token } = await getLivekitToken(callId);
         if (cancelled) return;
         await room.connect(LIVEKIT_URL, token);
@@ -168,13 +190,14 @@ export const useLiveKitRoom = ({ callId, enabled, video }) => {
 
     return () => {
       cancelled = true;
-      room.disconnect();
+      Promise.resolve(room.disconnect()).finally(() => worker?.terminate());
       roomRef.current = null;
+      setEncrypted(false);
       container?.querySelectorAll("audio").forEach((a) => a.remove());
     };
     // applyOutput / detectCameras are stable callbacks (no deps) defined below
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [callId, enabled, video]);
+  }, [callId, enabled, video, chatId, callerId, keyEnvelope]);
 
   /**
    * iPhone/iPad: leaving the app pauses web-app microphones. Tell the others ("stepped away"),
@@ -371,7 +394,7 @@ export const useLiveKitRoom = ({ callId, enabled, video }) => {
     state, error, participants, remotes, local,
     peerJoined: remotes.length > 0,
     micOn, camOn, speakerOn, audioBlocked, output, facing, canFlip,
-    screenOn, canShareScreen: canShareScreen(), toggleScreen,
+    screenOn, canShareScreen: canShareScreen(), toggleScreen, encrypted,
     toggleMic, toggleCam, toggleSpeaker, toggleOutput, flipCamera, enableAudio,
     awayPeers, resumedNotice, isIOS: isIOS(),
     audioContainerRef,

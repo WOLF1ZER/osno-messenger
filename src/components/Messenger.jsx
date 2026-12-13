@@ -97,6 +97,8 @@ const Messenger = () => {
       name: profile?.name ?? user.email,
       username: profile ? `@${profile.username}` : "",
       avatar: profile?.avatar_url ?? null,
+      showLastSeen: profile?.show_last_seen !== false,
+      readReceipts: profile?.read_receipts !== false,
     }),
     [user, profile],
   );
@@ -193,7 +195,7 @@ const Messenger = () => {
   // ---------- calls ----------
   const callChat = (chat, video = false) => {
     unlockAudio(); // the tap on the call button lets the browser play call audio later
-    return calls.startCall({ chatId: chat.id, peerId: chat.userId, video, isGroup: chat.isGroup });
+    return calls.startCall({ chatId: chat.id, peerId: chat.userId, video, isGroup: chat.isGroup, memberIds: chat.memberIds });
   };
   const joinOngoing = (c) => {
     unlockAudio();
@@ -389,6 +391,10 @@ const Messenger = () => {
             onAvatarRemove={deleteAvatar}
             onChangePassword={(oldPw, newPw) => api.changePassword(me.email, oldPw, newPw)}
             onLogout={logout}
+            onPrivacyChange={async (patch) => {
+              await api.updateMyProfile(me.id, patch);
+              await refreshProfile();
+            }}
           />
         )}
       </motion.div>

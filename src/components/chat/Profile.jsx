@@ -13,6 +13,7 @@ import AppearanceSettings from "./AppearanceSettings";
 import TwoStepSettings from "../security/TwoStepSettings";
 import DevicesSettings from "../security/DevicesSettings";
 import SignInMethods from "../security/SignInMethods";
+import PrivacySettings from "../security/PrivacySettings";
 import Modal from "../ui/Modal";
 import { isUsernameAvailable, USERNAME_RE } from "../../lib/api";
 
@@ -56,7 +57,7 @@ const STATUS_TEXT = {
   error: "Couldn't check right now",
 };
 
-const Profile = ({ me, onSave, onAvatarChange, onAvatarRemove, onChangePassword, onLogout }) => {
+const Profile = ({ me, onSave, onAvatarChange, onAvatarRemove, onChangePassword, onLogout, onPrivacyChange }) => {
   const fileId = useId();
   const menuRef = useRef(null);
   const [open, setOpen] = useState(null);
@@ -316,6 +317,7 @@ const Profile = ({ me, onSave, onAvatarChange, onAvatarRemove, onChangePassword,
         <TwoStepSettings open={open === "twostep"} onToggle={() => toggle("twostep")} />
         <DevicesSettings open={open === "devices"} onToggle={() => toggle("devices")} />
         <SignInMethods open={open === "signin"} onToggle={() => toggle("signin")} />
+        <PrivacySettings me={me} open={open === "privacy"} onToggle={() => toggle("privacy")} onChange={onPrivacyChange} />
         <EncryptionSettings userId={me.id} open={open === "encryption"} onToggle={() => toggle("encryption")} />
 
         <NotificationSettings />

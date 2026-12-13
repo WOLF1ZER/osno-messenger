@@ -19,7 +19,8 @@ export const toUiUser = (p) =>
     name: p.name,
     username: `@${p.username}`,
     avatar: p.avatar_url,
-    lastSeen: p.last_seen ? Date.parse(p.last_seen) : null,
+    lastSeen: p.last_seen ? Date.parse(p.last_seen) || null : null,
+    showLastSeen: p.show_last_seen !== false, // false: they hide online status & last seen
   };
 
 export const toUiMessage = (row, myId) => ({
@@ -45,6 +46,7 @@ export const toUiMessage = (row, myId) => ({
   locked: row._e2ee && row._e2ee !== "ok" ? row._e2ee : null,
   fileKey: row._fk,
   fileIv: row._fiv,
+  fileFormat: row._fv,
   forwardedFrom: row._fw ?? null, // { n: original sender's name | null when hidden }
   // only present when loaded with reactions; { userId: emoji }
   ...(row.message_reactions ? { reactions: reactionsMap(row.message_reactions) } : {}),
@@ -73,6 +75,7 @@ export const toUiCall = (row, myId) => {
     isGroup: row.is_group,
     userId: row.is_group ? null : outgoing ? row.callee_id : row.caller_id,
     callerId: row.caller_id,
+    e2ee: row.e2ee ?? null, // the call's media key, locked for the chat members
     direction: outgoing ? "outgoing" : "incoming",
     status: row.status,
     video: row.video,
@@ -340,11 +343,12 @@ export const fetchCall = async (id) => must(await supabase.from("calls").select(
 
 export const joinCall = async (id) => must(await supabase.rpc("join_call", { p_call: id }));
 
-export const leaveCall = (id) => supabase.rpc("leave_call", { p_call: id });
+// awaited inside, so the request is sent even when the caller doesn't wait for it
+export const leaveCall = async (id) => await supabase.rpc("leave_call", { p_call: id });
 
 export const createCall = async (row) => must(await supabase.from("calls").insert(row).select(CALL_SELECT).single());
 
-export const updateCall = (id, patch) => supabase.from("calls").update(patch).eq("id", id);
+export const updateCall = async (id, patch) => await supabase.from("calls").update(patch).eq("id", id);
 
 export const getLivekitToken = async (callId) => {
   const { data, error } = await supabase.functions.invoke("livekit-token", { body: { callId } });
