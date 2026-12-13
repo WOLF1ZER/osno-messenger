@@ -13,8 +13,9 @@ import { formatDayLabel, isNewDay } from "../../lib/format";
 /** Unified chat window (replaces the duplicated Inbox / InboxMobile). */
 const Conversation = ({
   chat, user, users, myId, quotes, onNeedQuotes, onReact, ongoingCall, onJoinCall, onBack, onShowInfo, onCall,
-  onSendText, onSendAudio, onSendVideoNote, onSendFiles, onUnblock, onLoadOlder,
+  onSendText, onSendAudio, onSendVideoNote, onSendFiles, onUnblock, onLoadOlder, onEditMessage, onDeleteMessage,
 }) => {
+  const [editing, setEditing] = useState(null); // my message being edited
   const [recorder, setRecorder] = useState(null); // null | { mode: "audio" | "video", autoStart }
   const [filesOpen, setFilesOpen] = useState(false);
   const [replyTo, setReplyTo] = useState(null); // message being replied to
@@ -58,7 +59,12 @@ const Conversation = ({
     setTimeout(() => setHighlighted((h) => (h === id ? null : h)), 1600);
   };
 
+  useEffect(() => setEditing(null), [chat.id]);
+  const canEdit = (m) => m?.sentByMe && !m.pending && !m.failed && ["text", "image", "file"].includes(m.type);
+  const canDelete = (m) => m && !m.pending && m.type !== "system" && (m.sentByMe || (chat.isGroup && chat.role === "owner"));
+
   const startReply = (m) => {
+    setEditing(null);
     setReplyTo(m);
     navigator.vibrate?.(10);
   };
@@ -215,6 +221,13 @@ const Conversation = ({
           key={chat.id}
           replyTo={replyTo ? { name: nameOf(replyTo), preview: replyTo } : null}
           onCancelReply={() => setReplyTo(null)}
+          editing={editing ? { id: editing.id, type: editing.type, text: editing.text ?? editing.caption ?? "", preview: editing } : null}
+          onSaveEdit={(text) => {
+            const m = editing;
+            setEditing(null);
+            if (m) onEditMessage?.(m, text);
+          }}
+          onCancelEdit={() => setEditing(null)}
           onSendText={(text) => onSendText(text, takeReply())}
           onAttach={() => setFilesOpen(true)}
           onRecord={(mode, opts) => setRecorder({ mode, autoStart: !!opts?.autoStart })}
@@ -240,6 +253,24 @@ const Conversation = ({
         onReact={(e) => onReact(actionsFor, e)}
         onReply={() => startReply(actionsFor)}
         onClose={() => setActionsFor(null)}
+        canEdit={canEdit(actionsFor)}
+        canDelete={canDelete(actionsFor)}
+        deleteNote={
+          actionsFor && !actionsFor.sentByMe
+            ? "As the group creator you can delete it for everyone."
+            : chat.isGroup
+              ? "It will be deleted for everyone in the group."
+              : `It will be deleted for you and ${user.name}.`
+        }
+        onEdit={() => {
+          setReplyTo(null);
+          setEditing(actionsFor);
+        }}
+        onDelete={() => {
+          const m = actionsFor;
+          if (editing?.id === m.id) setEditing(null);
+          onDeleteMessage?.(m);
+        }}
       />
     </div>
   );

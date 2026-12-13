@@ -56,7 +56,7 @@ const Quote = ({ quote, name, mine, onClick }) => (
       {name ?? "Message"}
     </span>
     <span className={`block text-[13px] truncate ${mine ? "text-black/60" : "text-ink-400"}`}>
-      {quote ? messagePreview(quote) : "Original message"}
+      {quote?.deleted ? "Deleted message" : quote ? messagePreview(quote) : "Original message"}
     </span>
   </button>
 );
@@ -203,6 +203,7 @@ const MessageBubble = ({
             isImage ? "px-2 pb-1" : ""
           } ${isVideo ? "text-ink-400 pr-2" : mine ? "text-black/50" : "text-ink-400"}`}
         >
+          {message.editedAt && <span className="italic">edited</span>}
           {formatClock(message.timestamp)}
           {mine && message.failed && (
             <span className="flex items-center gap-1 uppercase tracking-wider font-semibold">

@@ -37,6 +37,8 @@ export const toUiMessage = (row, myId) => ({
   expiresAt: row.expires_at ? Date.parse(row.expires_at) : null,
   sentByMe: row.sender_id === myId,
   replyTo: row.reply_to ?? null,
+  editedAt: row.edited_at ? Date.parse(row.edited_at) : null,
+  deleted: Boolean(row.deleted_at),
   // only present when loaded with reactions; { userId: emoji }
   ...(row.message_reactions ? { reactions: reactionsMap(row.message_reactions) } : {}),
 });
@@ -81,7 +83,12 @@ export const fetchChats = async () => must(await supabase.rpc("my_chats"));
 export const getOrCreateDirectChat = async (otherUserId) =>
   must(await supabase.rpc("get_or_create_direct_chat", { p_other: otherUserId }));
 
-export const markChatRead = (chatId) => supabase.rpc("mark_chat_read", { p_chat: chatId });
+// Supabase only sends a request once its result is awaited / .then()-ed — these fire-and-forget
+// calls must therefore be awaited here, or they never reach the server.
+export const markChatRead = async (chatId) => {
+  const { error } = await supabase.rpc("mark_chat_read", { p_chat: chatId });
+  if (error) console.warn("mark read", error.message);
+};
 
 /** Who has read up to when, in these chats: [{ chat_id, user_id, read_at }] */
 export const fetchReadReceipts = async (chatIds) =>
@@ -160,6 +167,27 @@ export const fetchMessagesByIds = async (ids) =>
 export const setReaction = async (messageId, emoji) =>
   must(await supabase.rpc("set_reaction", { p_message: messageId, p_emoji: emoji }));
 
+/** Change the text of my message (or the caption of my photo / file). */
+export const editMessage = async (messageId, body) =>
+  must(await supabase.rpc("edit_message", { p_message: messageId, p_body: body }));
+
+/** Delete messages for everyone; their files are removed from storage too (best effort). */
+export const deleteMessages = async (messageIds) => {
+  const paths = must(await supabase.rpc("delete_messages", { p_messages: messageIds })) ?? [];
+  if (paths.length) supabase.storage.from(CHAT_FILES).remove(paths).catch?.(() => {});
+};
+
+/** Clear the chat history for me, or for everyone (1:1: either person; group: the owner). */
+export const clearHistory = async (chatId, forEveryone = false) =>
+  must(await supabase.rpc("clear_history", { p_chat: chatId, p_for_everyone: forEveryone }));
+
+/** { userId: lastSeen (ms) } — to keep "last seen" fresh without reloading */
+export const fetchLastSeen = async (ids) => {
+  if (!ids.length) return {};
+  const rows = must(await supabase.from("profiles").select("id, last_seen").in("id", ids));
+  return Object.fromEntries(rows.map((r) => [r.id, r.last_seen ? Date.parse(r.last_seen) : null]));
+};
+
 export const insertMessage = async (row) => must(await supabase.from("messages").insert(row).select().single());
 
 const safeName = (name) => name.replace(/[^\w.-]+/g, "_").slice(-80);
@@ -206,8 +234,10 @@ export const updateMyProfile = async (userId, patch) => {
 export const isUsernameAvailable = async (username) =>
   must(await supabase.rpc("username_available", { p_username: username }));
 
-export const touchLastSeen = (userId) =>
-  supabase.from("profiles").update({ last_seen: new Date().toISOString() }).eq("id", userId);
+export const touchLastSeen = async (userId) => {
+  const { error } = await supabase.from("profiles").update({ last_seen: new Date().toISOString() }).eq("id", userId);
+  if (error) console.warn("last seen", error.message);
+};
 
 /** Center-crops an image to a square and scales it to 512px, so avatars are small and consistent. */
 const squareAvatar = (file, size = 512) =>

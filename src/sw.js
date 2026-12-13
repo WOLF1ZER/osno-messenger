@@ -39,15 +39,16 @@ self.addEventListener("message", (event) => {
     openChatId = msg.chatId ?? null;
   }
   if (msg.type === "background") foregroundAt = 0;
-  // a chat was opened in the app: remove its notifications from the system tray
-  if (msg.type === "chat-opened" && msg.chatId) {
-    event.waitUntil(
-      self.registration
-        .getNotifications({ tag: `chat-${msg.chatId}` })
-        .then((list) => list.forEach((n) => n.close())),
-    );
-  }
+  // chats that were opened / read (here or on another device): remove their notifications
+  const read = msg.type === "chat-opened" ? [msg.chatId] : msg.type === "chats-read" ? msg.chatIds ?? [] : [];
+  if (read.length) event.waitUntil(closeChatNotifications(read.filter(Boolean)));
 });
+
+const closeChatNotifications = (chatIds) =>
+  self.registration.getNotifications().then((list) => {
+    const tags = new Set(chatIds.map((id) => `chat-${id}`));
+    list.forEach((n) => tags.has(n.tag) && n.close());
+  });
 
 // ---------- push notifications ----------
 self.addEventListener("push", (event) => {

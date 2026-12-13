@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { IoClose } from "react-icons/io5";
-import { FiSettings, FiLock, FiFolder, FiPhone, FiVideo, FiBellOff } from "react-icons/fi";
+import { FiSettings, FiLock, FiFolder, FiPhone, FiVideo, FiBellOff, FiTrash2 } from "react-icons/fi";
 import { MdPushPin, MdBlock, MdDeleteOutline } from "react-icons/md";
 import Avatar from "../ui/Avatar";
 import DisplayName from "../ui/DisplayName";
@@ -8,9 +8,11 @@ import Accordion from "../ui/Accordion";
 import Toggle from "../ui/Toggle";
 import Modal from "../ui/Modal";
 import SharedFiles from "./SharedFiles";
+import ClearHistoryModal from "./ClearHistoryModal";
 
 /** Details about the person you're chatting with (was ChatUserData). */
-const ContactInfo = ({ chat, user, onClose, onCall, onTogglePin, onToggleMute, onToggleBlock, onTogglePrivate, onDelete }) => {
+const ContactInfo = ({ chat, user, onClose, onCall, onTogglePin, onToggleMute, onToggleBlock, onTogglePrivate, onDelete, onClearHistory }) => {
+  const [confirmClear, setConfirmClear] = useState(false);
   const [open, setOpen] = useState("files");
   const [confirmDelete, setConfirmDelete] = useState(false);
   const toggle = (key) => setOpen((o) => (o === key ? null : key));
@@ -58,6 +60,10 @@ const ContactInfo = ({ chat, user, onClose, onCall, onTogglePin, onToggleMute, o
               <span>{chat.blocked ? "Unblock user" : "Block user"}</span>
               <MdBlock size={18} />
             </button>
+            <button onClick={() => setConfirmClear(true)} className={`${actionRow} hover:bg-white hover:text-black`}>
+              <span>Clear history</span>
+              <FiTrash2 size={16} />
+            </button>
             <button onClick={() => setConfirmDelete(true)} className={`${actionRow} hover:bg-white hover:text-black`}>
               <span>Delete chat</span>
               <MdDeleteOutline size={19} />
@@ -84,6 +90,14 @@ const ContactInfo = ({ chat, user, onClose, onCall, onTogglePin, onToggleMute, o
           <SharedFiles messages={shared} />
         </Accordion>
       </div>
+
+      <ClearHistoryModal
+        open={confirmClear}
+        onClose={() => setConfirmClear(false)}
+        onConfirm={(forEveryone) => onClearHistory?.(forEveryone)}
+        chatName={user.name}
+        everyoneLabel={`Also clear for ${user.name}`}
+      />
 
       <Modal open={confirmDelete} onClose={() => setConfirmDelete(false)} title="Delete chat">
         <p className="text-sm text-ink-300 leading-relaxed">

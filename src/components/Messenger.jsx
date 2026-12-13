@@ -256,10 +256,28 @@ const Messenger = () => {
     };
   }, [activeId]);
 
-  // opening a chat removes its notifications from the phone's notification list
+  // opening a chat removes its notifications from the phone's notification list —
+  // also when coming back to the app with the chat already open
   useEffect(() => {
-    if (activeId) navigator.serviceWorker?.controller?.postMessage({ type: "chat-opened", chatId: activeId });
+    if (!activeId) return;
+    const post = () =>
+      document.visibilityState === "visible" && navigator.serviceWorker?.controller?.postMessage({ type: "chat-opened", chatId: activeId });
+    post();
+    document.addEventListener("visibilitychange", post);
+    return () => document.removeEventListener("visibilitychange", post);
   }, [activeId]);
+
+  // chats with nothing unread (e.g. read on another device) shouldn't keep notifications either
+  const readChatsKey = m.chats.filter((c) => !c.unread).map((c) => c.id).join(",");
+  useEffect(() => {
+    if (!readChatsKey) return;
+    const post = () =>
+      document.visibilityState === "visible" &&
+      navigator.serviceWorker?.controller?.postMessage({ type: "chats-read", chatIds: readChatsKey.split(",") });
+    post();
+    document.addEventListener("visibilitychange", post);
+    return () => document.removeEventListener("visibilitychange", post);
+  }, [readChatsKey]);
 
   // deep links: /?chat=<id>, /?call=<id>, /?view=calls|search|profile (from notifications & app shortcuts)
   const pendingLink = useRef(null);
@@ -382,6 +400,8 @@ const Messenger = () => {
       onSendText={(text, replyTo) => m.sendText(activeChat.id, text, replyTo)}
       onSendAudio={(audio, replyTo) => m.sendAudio(activeChat.id, audio, replyTo)}
       onSendVideoNote={(video, replyTo) => m.sendVideoNote(activeChat.id, video, replyTo)}
+      onEditMessage={(msg, text) => m.editMessage(activeChat.id, msg, text)}
+      onDeleteMessage={(msg) => m.deleteMessages(activeChat.id, [msg.id])}
       onSendFiles={(files, caption, replyTo) => m.sendFiles(activeChat.id, files, caption, replyTo)}
       onUnblock={() => m.toggleBlock(activeChat)}
       onLoadOlder={() => m.loadOlder(activeChat.id)}
@@ -405,6 +425,7 @@ const Messenger = () => {
         onToggleMute={() => m.toggleMute(activeChat)}
         onTogglePrivate={(v) => m.setPrivate(activeChat, v)}
         onRename={(title) => m.renameGroup(activeChat.id, title)}
+        onClearHistory={(forEveryone) => m.clearHistory(activeChat.id, forEveryone)}
         onChangePhoto={(file) => m.setGroupPhoto(activeChat.id, file)}
         onRemovePhoto={() => m.removeGroupPhoto(activeChat.id)}
         onAddMembers={(ids) => m.addMembers(activeChat.id, ids)}
@@ -426,6 +447,7 @@ const Messenger = () => {
         onTogglePin={() => m.togglePin(activeChat)}
         onToggleMute={() => m.toggleMute(activeChat)}
         onToggleBlock={() => m.toggleBlock(activeChat)}
+        onClearHistory={(forEveryone) => m.clearHistory(activeChat.id, forEveryone)}
         onTogglePrivate={(v) => m.setPrivate(activeChat, v)}
         onDelete={async () => {
           const id = activeChat.id;

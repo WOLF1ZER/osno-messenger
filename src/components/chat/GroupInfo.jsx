@@ -9,13 +9,15 @@ import Toggle from "../ui/Toggle";
 import Modal from "../ui/Modal";
 import PeoplePicker from "./PeoplePicker";
 import SharedFiles from "./SharedFiles";
+import ClearHistoryModal from "./ClearHistoryModal";
 import { GROUP_LIMIT } from "../../lib/api";
 
 /** Details and management for a group chat. */
 const GroupInfo = ({
   chat, me, users, contactIds, onClose, onCall, onTogglePin, onToggleMute, onTogglePrivate,
-  onRename, onAddMembers, onRemoveMember, onLeave, onOpenDirect, addPeople, onChangePhoto, onRemovePhoto,
+  onRename, onAddMembers, onRemoveMember, onLeave, onOpenDirect, addPeople, onChangePhoto, onRemovePhoto, onClearHistory,
 }) => {
+  const [confirmClear, setConfirmClear] = useState(false);
   const fileId = useId();
   const [photoPreview, setPhotoPreview] = useState(null);
   const [photoBusy, setPhotoBusy] = useState(false);
@@ -236,7 +238,10 @@ const GroupInfo = ({
           <SharedFiles messages={shared} />
         </Accordion>
 
-        <button onClick={() => setConfirmLeave(true)} className="btn-danger w-full !mt-6">
+        <button onClick={() => setConfirmClear(true)} className="btn-ghost w-full !mt-6">
+          <FiTrash2 size={15} /> Clear history
+        </button>
+        <button onClick={() => setConfirmLeave(true)} className="btn-danger w-full">
           <FiLogOut size={15} /> Leave group
         </button>
       </div>
@@ -280,6 +285,14 @@ const GroupInfo = ({
           </button>
         </div>
       </Modal>
+
+      <ClearHistoryModal
+        open={confirmClear}
+        onClose={() => setConfirmClear(false)}
+        onConfirm={(forEveryone) => onClearHistory?.(forEveryone)}
+        chatName={chat.title}
+        everyoneLabel={isOwner ? "Clear for all members" : null}
+      />
 
       <Modal open={confirmLeave} onClose={() => setConfirmLeave(false)} title="Leave group">
         <p className="text-sm text-ink-300 leading-relaxed">

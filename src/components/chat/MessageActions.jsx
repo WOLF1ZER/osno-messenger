@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
-import { FiCornerUpLeft, FiCopy, FiCheck } from "react-icons/fi";
+import { FiCornerUpLeft, FiCopy, FiCheck, FiEdit2, FiTrash2 } from "react-icons/fi";
 import { messagePreview } from "../../lib/format";
 
 const QUICK_REACTIONS = ["👍", "❤️", "😂", "😮", "😢", "🔥"];
@@ -9,18 +9,21 @@ const QUICK_REACTIONS = ["👍", "❤️", "😂", "😮", "😢", "🔥"];
  * Menu for one message (long-press on phones, right-click / hover button on desktop):
  * quick reactions, reply, copy. Bottom sheet on phones, small card on larger screens.
  */
-const MessageActions = ({ message, myReaction, onReact, onReply, onClose }) => {
+const MessageActions = ({ message, myReaction, onReact, onReply, onClose, canEdit, canDelete, deleteNote, onEdit, onDelete }) => {
   const [copied, setCopied] = useState(false);
+  const [confirming, setConfirming] = useState(false);
 
   useEffect(() => {
     if (!message) return;
     setCopied(false);
+    setConfirming(false);
     const onKey = (e) => e.key === "Escape" && onClose();
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [message, onClose]);
 
   const text = message?.text ?? message?.caption;
+  const item = "flex items-center gap-3 h-12 px-4 rounded-xl text-white hover:bg-white/10 text-left";
 
   const copy = async () => {
     try {
@@ -54,42 +57,79 @@ const MessageActions = ({ message, myReaction, onReact, onReply, onClose }) => {
           >
             <p className="px-3 pt-1 pb-3 text-sm text-ink-300 line-clamp-2 [overflow-wrap:anywhere]">{messagePreview(message)}</p>
 
-            {/* quick reactions */}
-            <div className="grid grid-cols-6 gap-1 p-1 rounded-2xl bg-white/[0.05] border border-white/10">
-              {QUICK_REACTIONS.map((e) => (
-                <button
-                  key={e}
-                  onClick={() => {
-                    onReact(e);
-                    onClose();
-                  }}
-                  aria-label={`React ${e}`}
-                  aria-pressed={myReaction === e}
-                  className={`h-12 rounded-xl text-2xl grid place-items-center transition-transform active:scale-90 ${
-                    myReaction === e ? "bg-white/20 ring-1 ring-white/40" : "hover:bg-white/10"
-                  }`}
-                >
-                  {e}
-                </button>
-              ))}
-            </div>
+            {confirming ? (
+              <div className="px-2 pb-1 animate-fade-up">
+                <p className="font-display uppercase tracking-wider text-lg text-white">Delete message?</p>
+                <p className="text-sm text-ink-400 mt-1">{deleteNote ?? "It will be deleted for everyone in this chat."}</p>
+                <div className="grid grid-cols-2 gap-3 mt-4">
+                  <button onClick={() => setConfirming(false)} className="btn-ghost w-full">Cancel</button>
+                  <button
+                    onClick={() => {
+                      onDelete?.();
+                      onClose();
+                    }}
+                    className="btn-solid w-full"
+                  >
+                    <FiTrash2 size={15} /> Delete
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <>
+                {/* quick reactions */}
+                <div className="grid grid-cols-6 gap-1 p-1 rounded-2xl bg-white/[0.05] border border-white/10">
+                  {QUICK_REACTIONS.map((e) => (
+                    <button
+                      key={e}
+                      onClick={() => {
+                        onReact(e);
+                        onClose();
+                      }}
+                      aria-label={`React ${e}`}
+                      aria-pressed={myReaction === e}
+                      className={`h-12 rounded-xl text-2xl grid place-items-center transition-transform active:scale-90 ${
+                        myReaction === e ? "bg-white/20 ring-1 ring-white/40" : "hover:bg-white/10"
+                      }`}
+                    >
+                      {e}
+                    </button>
+                  ))}
+                </div>
 
-            <div className="mt-2 grid gap-1">
-              <button
-                onClick={() => {
-                  onReply();
-                  onClose();
-                }}
-                className="flex items-center gap-3 h-12 px-4 rounded-xl text-white hover:bg-white/10 text-left"
-              >
-                <FiCornerUpLeft size={18} /> Reply
-              </button>
-              {text && (
-                <button onClick={copy} className="flex items-center gap-3 h-12 px-4 rounded-xl text-white hover:bg-white/10 text-left">
-                  {copied ? <FiCheck size={18} /> : <FiCopy size={18} />} {copied ? "Copied" : "Copy text"}
-                </button>
-              )}
-            </div>
+                <div className="mt-2 grid gap-1">
+                  <button
+                    onClick={() => {
+                      onReply();
+                      onClose();
+                    }}
+                    className={item}
+                  >
+                    <FiCornerUpLeft size={18} /> Reply
+                  </button>
+                  {canEdit && (
+                    <button
+                      onClick={() => {
+                        onEdit?.();
+                        onClose();
+                      }}
+                      className={item}
+                    >
+                      <FiEdit2 size={18} /> Edit
+                    </button>
+                  )}
+                  {text && (
+                    <button onClick={copy} className={item}>
+                      {copied ? <FiCheck size={18} /> : <FiCopy size={18} />} {copied ? "Copied" : "Copy text"}
+                    </button>
+                  )}
+                  {canDelete && (
+                    <button onClick={() => setConfirming(true)} className={`${item} text-ink-200`}>
+                      <FiTrash2 size={18} /> Delete
+                    </button>
+                  )}
+                </div>
+              </>
+            )}
           </motion.div>
         </motion.div>
       )}

@@ -106,9 +106,24 @@ export const useMessenger = (me) => {
     loadChats();
   }, [loadChats]);
 
-  const setReceipt = useCallback((chatId, userId, readAt) => {
-    setReceipts((prev) => ({ ...prev, [chatId]: { ...prev[chatId], [userId]: Date.parse(readAt) } }));
+  /** Someone was active at `at` (ms): move their "last seen" forward (never back). */
+  const bumpLastSeen = useCallback((userId, at) => {
+    if (!userId || !at) return;
+    setPeople((prev) => {
+      const u = prev[userId];
+      if (!u || (u.lastSeen ?? 0) >= at) return prev;
+      return { ...prev, [userId]: { ...u, lastSeen: at } };
+    });
   }, []);
+
+  const setReceipt = useCallback(
+    (chatId, userId, readAt) => {
+      const at = Date.parse(readAt);
+      setReceipts((prev) => ({ ...prev, [chatId]: { ...prev[chatId], [userId]: at } }));
+      if (userId !== myId) bumpLastSeen(userId, Math.min(at, Date.now())); // they just opened this chat
+    },
+    [myId, bumpLastSeen],
+  );
 
   /** Mark the open chat as read — only when the app is actually on screen (counts as "seen"). */
   const markReadIfVisible = useCallback((chatId) => {
@@ -184,6 +199,10 @@ export const useMessenger = (me) => {
   /** Full catch-up: chat list (unread counts) + every chat that's already open in memory. */
   const resync = useCallback(async () => {
     await loadChats();
+    api
+      .fetchLastSeen(Object.keys(peopleRef.current))
+      .then((map) => Object.entries(map).forEach(([id, at]) => bumpLastSeen(id, at)))
+      .catch(() => {});
     const ids = Object.keys(threadsRef.current);
     const active = activeIdRef.current;
     for (const id of [active, ...ids.filter((x) => x !== active)].filter(Boolean)) await syncThread(id);
@@ -191,7 +210,7 @@ export const useMessenger = (me) => {
       patchChat(active, { unread: 0 });
       markReadIfVisible(active); // back on screen with this chat open -> it's seen now
     }
-  }, [loadChats, syncThread, markReadIfVisible]);
+  }, [loadChats, syncThread, markReadIfVisible, bumpLastSeen]);
 
   const setActiveChat = useCallback(
     (chatId) => {
@@ -340,6 +359,64 @@ export const useMessenger = (me) => {
       ),
     );
 
+  // ---------------- edit / delete / clear ----------------
+  const patchLastMessage = (chatId, msg) =>
+    setChats((list) => list.map((c) => (c.id === chatId && c.lastMessage?.id === msg.id ? { ...c, lastMessage: { ...c.lastMessage, ...msg } } : c)));
+
+  const editMessage = async (chatId, message, text) => {
+    const body = text.trim();
+    if (message.type === "text" && !body) return;
+    const patch = message.type === "text" ? { text: body } : { caption: body || undefined };
+    const { id } = message;
+    const original = threadsRef.current[chatId]?.items.find((m) => m.id === id);
+    upsertMessages(chatId, [{ id, ...patch, editedAt: Date.now(), pending: false }]);
+    patchLastMessage(chatId, { id, ...patch });
+    try {
+      await api.editMessage(id, body);
+    } catch (e) {
+      if (original) upsertMessages(chatId, [{ ...original, pending: false }]);
+      fail(e, "Couldn't edit the message");
+    }
+  };
+
+  const deleteMessages = async (chatId, ids) => {
+    const originals = (threadsRef.current[chatId]?.items ?? []).filter((m) => ids.includes(m.id));
+    upsertMessages(chatId, ids.map((id) => ({ id, deleted: true, pending: false })));
+    setChats((list) =>
+      list.map((c) => {
+        if (c.id !== chatId || !ids.includes(c.lastMessage?.id)) return c;
+        const prev = (threadsRef.current[chatId]?.items ?? []).filter((m) => !m.deleted && !ids.includes(m.id)).at(-1) ?? null;
+        return { ...c, lastMessage: prev };
+      }),
+    );
+    try {
+      await api.deleteMessages(ids);
+    } catch (e) {
+      upsertMessages(chatId, originals.map((m) => ({ ...m, pending: false })));
+      fail(e, "Couldn't delete the message");
+    }
+  };
+
+  /** Drop what's shown for a chat up to `upTo` (ms) — after its history was cleared. */
+  const dropHistory = useCallback((chatId, upTo) => {
+    setThreads((prev) => {
+      const t = prev[chatId];
+      if (!t) return prev;
+      return { ...prev, [chatId]: { ...t, items: t.items.filter((m) => m.pending || m.timestamp >= upTo), hasMore: false } };
+    });
+  }, []);
+
+  const clearHistory = async (chatId, forEveryone = false) => {
+    dropHistory(chatId, Date.now() + 1);
+    patchChat(chatId, { lastMessage: null, unread: 0 });
+    try {
+      await api.clearHistory(chatId, forEveryone);
+    } catch (e) {
+      fail(e, "Couldn't clear the history");
+    }
+    await loadChats();
+  };
+
   // ---------------- chat actions ----------------
   const startChatWith = useCallback(
     async (userId) => {
@@ -424,7 +501,10 @@ export const useMessenger = (me) => {
         const known = chatsRef.current.some((c) => c.id === row.chat_id);
         if (!known) return void loadChats(); // new conversation / added to a group
         upsertMessages(row.chat_id, [{ ...msg, pending: false }]);
-        if (msg.type === "system") loadChats(); // members or title changed
+        if (msg.type === "system") {
+          loadChats(); // members or title changed
+          if (msg.text === "cleared the chat history") dropHistory(row.chat_id, msg.timestamp);
+        }
         else ensurePeople([row.sender_id]);
         const counts = !msg.sentByMe && msg.type !== "system";
         // soft ping while the app is on screen (when it's closed, push notifications take over)
@@ -439,6 +519,19 @@ export const useMessenger = (me) => {
           ),
         );
         if (isActive && !msg.sentByMe) markReadIfVisible(row.chat_id);
+      })
+      .on("postgres_changes", { event: "UPDATE", schema: "public", table: "messages" }, ({ new: row }) => {
+        // edited or deleted message
+        const msg = api.toUiMessage(row, myId);
+        delete msg.reactions;
+        const chatId = row.chat_id;
+        if (threadsRef.current[chatId]?.items.some((m) => m.id === row.id)) upsertMessages(chatId, [{ ...msg, pending: false }]);
+        setQuotes((q) => (q[row.id] ? { ...q, [row.id]: msg } : q));
+        const chat = chatsRef.current.find((c) => c.id === chatId);
+        if (chat?.lastMessage?.id === row.id) {
+          if (msg.deleted) loadChats(); // show the message before it in the list
+          else patchLastMessage(chatId, msg);
+        } else if (msg.deleted && !msg.sentByMe && chat?.unread) loadChats(); // fix the unread count
       })
       .on("postgres_changes", { event: "UPDATE", schema: "public", table: "chats" }, ({ new: row }) => {
         patchChat(row.id, { privateMode: row.private_mode });
@@ -460,26 +553,47 @@ export const useMessenger = (me) => {
     return () => {
       supabase.removeChannel(channel);
     };
-  }, [myId, loadChats, upsertMessages, ensurePeople, applyReaction, resync, setReceipt, markReadIfVisible]);
+  }, [myId, loadChats, upsertMessages, ensurePeople, applyReaction, resync, setReceipt, markReadIfVisible, dropHistory]);
 
   // ---------------- presence: who is online ----------------
+  // "Online" = the app is on screen. Leaving the screen (or closing the app) updates "last seen".
   useEffect(() => {
     if (!myId) return;
     const channel = supabase.channel("online", { config: { presence: { key: myId } } });
+    let current = new Set();
+    let subscribed = false;
     channel
-      .on("presence", { event: "sync" }, () => setOnline(new Set(Object.keys(channel.presenceState()))))
-      .subscribe((status) => status === "SUBSCRIBED" && channel.track({ at: Date.now() }));
+      .on("presence", { event: "sync" }, () => {
+        const next = new Set(Object.keys(channel.presenceState()));
+        const now = Date.now();
+        for (const id of current) if (!next.has(id)) bumpLastSeen(id, now); // just went offline
+        for (const id of next) bumpLastSeen(id, now); // online right now
+        current = next;
+        setOnline(next);
+      })
+      .subscribe((status) => {
+        subscribed = status === "SUBSCRIBED";
+        if (subscribed && document.visibilityState === "visible") channel.track({ at: Date.now() });
+      });
 
-    api.touchLastSeen(myId);
-    const t = setInterval(() => api.touchLastSeen(myId), 60_000);
-    const onHide = () => document.visibilityState === "hidden" && api.touchLastSeen(myId);
-    document.addEventListener("visibilitychange", onHide);
+    const touch = () => api.touchLastSeen(myId);
+    if (document.visibilityState === "visible") touch();
+    const t = setInterval(() => document.visibilityState === "visible" && touch(), 60_000);
+    const onVisibility = () => {
+      touch();
+      if (!subscribed) return;
+      if (document.visibilityState === "visible") channel.track({ at: Date.now() });
+      else channel.untrack();
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    window.addEventListener("pagehide", touch);
     return () => {
       clearInterval(t);
-      document.removeEventListener("visibilitychange", onHide);
+      document.removeEventListener("visibilitychange", onVisibility);
+      window.removeEventListener("pagehide", touch);
       supabase.removeChannel(channel);
     };
-  }, [myId]);
+  }, [myId, bumpLastSeen]);
 
   // people with a live status string
   const users = useMemo(() => {
@@ -505,11 +619,11 @@ export const useMessenger = (me) => {
           const seenBy = others.filter((at) => at >= m.timestamp).length;
           return seenBy === (m.seenBy ?? 0) && Boolean(seenBy) === Boolean(m.read) ? m : { ...m, seenBy, read: seenBy > 0 };
         };
-        const items = t?.loaded ? t.items : c.lastMessage ? [c.lastMessage] : [];
+        const items = (t?.loaded ? t.items : c.lastMessage ? [c.lastMessage] : []).filter((m) => !m.deleted);
         return {
           ...c,
           avatar: c.isGroup ? groupAvatars[c.id] ?? null : undefined,
-          lastMessage: withSeen(c.lastMessage),
+          lastMessage: c.lastMessage?.deleted ? null : withSeen(c.lastMessage),
           messages: items.map(withSeen),
           loadingMessages: Boolean(t?.loading),
           hasMore: t?.hasMore ?? false,
@@ -541,6 +655,9 @@ export const useMessenger = (me) => {
     sendAudio,
     sendFiles,
     sendVideoNote,
+    editMessage,
+    deleteMessages,
+    clearHistory,
     setGroupPhoto: async (chatId, file) => {
       const url = await api.setGroupAvatar(chatId, file, groupAvatars[chatId]);
       setGroupAvatars((g) => ({ ...g, [chatId]: url }));
