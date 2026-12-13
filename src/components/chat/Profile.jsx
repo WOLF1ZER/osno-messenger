@@ -8,6 +8,8 @@ import PanelHeader from "../ui/PanelHeader";
 import DisplayName from "../ui/DisplayName";
 import InstallApp from "../ui/InstallApp";
 import NotificationSettings from "./NotificationSettings";
+import EncryptionSettings from "../security/EncryptionSettings";
+import Modal from "../ui/Modal";
 import { isUsernameAvailable, USERNAME_RE } from "../../lib/api";
 
 const maskEmail = (email = "") => {
@@ -56,6 +58,7 @@ const Profile = ({ me, onSave, onAvatarChange, onAvatarRemove, onChangePassword,
   const [open, setOpen] = useState(null);
   const [showEmail, setShowEmail] = useState(false);
   const toggle = (key) => setOpen((o) => (o === key ? null : key));
+  const [confirmLogout, setConfirmLogout] = useState(false);
 
   // ---------- avatar ----------
   const [avatarBusy, setAvatarBusy] = useState(false);
@@ -303,15 +306,35 @@ const Profile = ({ me, onSave, onAvatarChange, onAvatarRemove, onChangePassword,
           </form>
         </Accordion>
 
+        <EncryptionSettings userId={me.id} open={open === "encryption"} onToggle={() => toggle("encryption")} />
+
         <NotificationSettings />
 
         <InstallApp />
 
-        <button onClick={onLogout} className="btn w-full !mt-8 h-12">
+        <button onClick={() => setConfirmLogout(true)} className="btn w-full !mt-8 h-12">
           <FiLogOut size={16} /> Log out
         </button>
       </div>
       </div>
+      <Modal open={confirmLogout} onClose={() => setConfirmLogout(false)} title="Log out">
+        <p className="text-sm text-ink-300 leading-relaxed">
+          Your encryption keys are removed from this device. To read your messages here again you&apos;ll need your{" "}
+          <span className="text-white">recovery key</span>.
+        </p>
+        <div className="grid grid-cols-2 gap-3 mt-6">
+          <button onClick={() => setConfirmLogout(false)} className="btn-ghost">Cancel</button>
+          <button
+            onClick={() => {
+              setConfirmLogout(false);
+              onLogout();
+            }}
+            className="btn-solid"
+          >
+            Log out
+          </button>
+        </div>
+      </Modal>
     </div>
   );
 };

@@ -1,5 +1,6 @@
 // All Supabase calls the app makes, in one place.
 import { supabase } from "./supabase";
+import { openRow, openRows } from "./e2ee";
 
 const CHAT_FILES = "chat-files";
 const AVATARS = "avatars";
@@ -39,6 +40,11 @@ export const toUiMessage = (row, myId) => ({
   replyTo: row.reply_to ?? null,
   editedAt: row.edited_at ? Date.parse(row.edited_at) : null,
   deleted: Boolean(row.deleted_at),
+  // end-to-end encryption: "ok" = decrypted, other values = couldn't be decrypted here
+  encrypted: Boolean(row.enc) || row._e2ee === "ok",
+  locked: row._e2ee && row._e2ee !== "ok" ? row._e2ee : null,
+  fileKey: row._fk,
+  fileIv: row._fiv,
   // only present when loaded with reactions; { userId: emoji }
   ...(row.message_reactions ? { reactions: reactionsMap(row.message_reactions) } : {}),
 });
@@ -78,7 +84,10 @@ export const toUiCall = (row, myId) => {
 
 // ---------- chats ----------
 
-export const fetchChats = async () => must(await supabase.rpc("my_chats"));
+export const fetchChats = async () => {
+  const rows = must(await supabase.rpc("my_chats"));
+  return Promise.all(rows.map(async (r) => (r.last_message ? { ...r, last_message: await openRow(r.last_message) } : r)));
+};
 
 export const getOrCreateDirectChat = async (otherUserId) =>
   must(await supabase.rpc("get_or_create_direct_chat", { p_other: otherUserId }));
@@ -144,12 +153,12 @@ export const fetchMessages = async (chatId, before) => {
     .order("created_at", { ascending: false })
     .limit(PAGE_SIZE);
   if (before) q = q.lt("created_at", before);
-  return must(await q).reverse();
+  return openRows(must(await q).reverse());
 };
 
 /** Messages newer than `after` (ISO), oldest first — used to catch up after the connection dropped. */
 export const fetchMessagesAfter = async (chatId, after) =>
-  must(
+  openRows(must(
     await supabase
       .from("messages")
       .select(MESSAGE_SELECT)
@@ -157,19 +166,19 @@ export const fetchMessagesAfter = async (chatId, after) =>
       .gt("created_at", after)
       .order("created_at", { ascending: true })
       .limit(200),
-  );
+  ));
 
 /** Specific messages (e.g. the original of a reply that isn't loaded yet). */
 export const fetchMessagesByIds = async (ids) =>
-  ids.length ? must(await supabase.from("messages").select("*").in("id", ids)) : [];
+  ids.length ? openRows(must(await supabase.from("messages").select("*").in("id", ids))) : [];
 
 /** Set, change or remove (emoji = null) my reaction to a message. */
 export const setReaction = async (messageId, emoji) =>
   must(await supabase.rpc("set_reaction", { p_message: messageId, p_emoji: emoji }));
 
-/** Change the text of my message (or the caption of my photo / file). */
-export const editMessage = async (messageId, body) =>
-  must(await supabase.rpc("edit_message", { p_message: messageId, p_body: body }));
+/** Replace my message's encrypted envelope (edited text / caption, re-encrypted on this device). */
+export const editMessage = async (messageId, enc) =>
+  must(await supabase.rpc("edit_message", { p_message: messageId, p_enc: enc }));
 
 /** Delete messages for everyone; their files are removed from storage too (best effort). */
 export const deleteMessages = async (messageIds) => {
@@ -188,7 +197,7 @@ export const fetchLastSeen = async (ids) => {
   return Object.fromEntries(rows.map((r) => [r.id, r.last_seen ? Date.parse(r.last_seen) : null]));
 };
 
-export const insertMessage = async (row) => must(await supabase.from("messages").insert(row).select().single());
+export const insertMessage = async (row) => openRow(must(await supabase.from("messages").insert(row).select().single()));
 
 const safeName = (name) => name.replace(/[^\w.-]+/g, "_").slice(-80);
 

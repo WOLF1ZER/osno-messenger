@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { supabase } from "./supabase";
 import * as api from "./api";
+import * as e2ee from "./e2ee";
 import { formatLastSeen, uuid } from "./format";
 import { playMessagePing } from "./sounds";
 
@@ -303,19 +304,35 @@ export const useMessenger = (me) => {
       upsertMessages(chatId, [optimistic]);
       patchChat(chatId, { lastMessage: optimistic, lastMessageAt: optimistic.timestamp });
       try {
-        const filePath = file ? await api.uploadChatFile(chatId, id, file, draft.fileName) : null;
+        // end-to-end encryption: everything readable goes into the encrypted payload
+        const chat = chatsRef.current.find((c) => c.id === chatId);
+        const { recipients, missing } = await e2ee.recipientsFor(chat?.memberIds ?? [myId]);
+        if (missing.length && (!chat?.isGroup || recipients.length < 2)) {
+          const names = missing.map((uid) => peopleRef.current[uid]?.name ?? "This person").join(", ");
+          throw new Error(`${names} needs to open the latest version of OSNO once before you can send encrypted messages.`);
+        }
+        const payload = { t: draft.text ?? draft.caption ?? undefined, fn: draft.fileName, mt: draft.mimeType, d: draft.duration };
+        let filePath = null;
+        if (file) {
+          const sealedFile = await e2ee.encryptFile(file);
+          filePath = await api.uploadChatFile(chatId, id, sealedFile.blob, "file.bin");
+          payload.fk = sealedFile.fk;
+          payload.fiv = sealedFile.fiv;
+        }
+        const enc = await e2ee.sealMessage({ chatId, messageId: id, recipients, payload });
         const row = await api.insertMessage({
           id,
           chat_id: chatId,
           sender_id: myId,
           type: draft.type,
-          body: draft.text ?? draft.caption ?? null,
+          body: null,
           file_path: filePath,
-          file_name: draft.fileName ?? null,
-          file_size: draft.fileSize ?? null,
-          mime_type: draft.mimeType ?? null,
-          duration: draft.duration ?? null,
+          file_name: null,
+          file_size: file ? file.size : null,
+          mime_type: null,
+          duration: null,
           reply_to: draft.replyTo ?? null,
+          enc,
         });
         upsertMessages(chatId, [{ ...api.toUiMessage(row, myId), pending: false }]);
       } catch (e) {
@@ -372,7 +389,11 @@ export const useMessenger = (me) => {
     upsertMessages(chatId, [{ id, ...patch, editedAt: Date.now(), pending: false }]);
     patchLastMessage(chatId, { id, ...patch });
     try {
-      await api.editMessage(id, body);
+      const chat = chatsRef.current.find((c) => c.id === chatId);
+      const { recipients } = await e2ee.recipientsFor(chat?.memberIds ?? [myId]);
+      const src = original ?? message;
+      const payload = { t: body || undefined, fn: src.fileName, mt: src.mimeType, d: src.duration, fk: src.fileKey, fiv: src.fileIv };
+      await api.editMessage(id, await e2ee.sealMessage({ chatId, messageId: id, recipients, payload }));
     } catch (e) {
       if (original) upsertMessages(chatId, [{ ...original, pending: false }]);
       fail(e, "Couldn't edit the message");
@@ -496,7 +517,8 @@ export const useMessenger = (me) => {
     if (!myId) return;
     const channel = supabase
       .channel(`db-${myId}`)
-      .on("postgres_changes", { event: "INSERT", schema: "public", table: "messages" }, ({ new: row }) => {
+      .on("postgres_changes", { event: "INSERT", schema: "public", table: "messages" }, async ({ new: raw }) => {
+        const row = await e2ee.openRow(raw);
         const msg = api.toUiMessage(row, myId);
         const known = chatsRef.current.some((c) => c.id === row.chat_id);
         if (!known) return void loadChats(); // new conversation / added to a group
@@ -520,7 +542,8 @@ export const useMessenger = (me) => {
         );
         if (isActive && !msg.sentByMe) markReadIfVisible(row.chat_id);
       })
-      .on("postgres_changes", { event: "UPDATE", schema: "public", table: "messages" }, ({ new: row }) => {
+      .on("postgres_changes", { event: "UPDATE", schema: "public", table: "messages" }, async ({ new: raw }) => {
+        const row = await e2ee.openRow(raw);
         // edited or deleted message
         const msg = api.toUiMessage(row, myId);
         delete msg.reactions;

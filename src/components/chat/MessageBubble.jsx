@@ -1,6 +1,6 @@
 import { useRef } from "react";
 import { motion, useMotionValue, useTransform } from "framer-motion";
-import { FiFileText, FiDownload, FiCornerUpLeft, FiSmile } from "react-icons/fi";
+import { FiFileText, FiDownload, FiCornerUpLeft, FiSmile, FiLock } from "react-icons/fi";
 import { IoCheckmarkDone, IoCheckmark, IoTimeOutline, IoAlertCircleOutline } from "react-icons/io5";
 import AudioMessage from "./AudioMessage";
 import VideoNoteMessage from "./VideoNoteMessage";
@@ -65,9 +65,10 @@ const MessageBubble = ({
   message, grouped, senderName, myId, quote, quoteName, highlighted, onReply, onReact, onOpenActions, onJumpTo,
 }) => {
   const mine = message.sentByMe;
-  const isImage = message.type === "image";
-  const isVideo = message.type === "video";
-  const url = useFileUrl(["text", "system"].includes(message.type) ? null : message);
+  const locked = Boolean(message.locked);
+  const isImage = message.type === "image" && !locked;
+  const isVideo = message.type === "video" && !locked;
+  const url = useFileUrl(["text", "system"].includes(message.type) || locked ? null : message);
   const pressTimer = useRef(null);
   const pressStart = useRef(null);
   const x = useMotionValue(0);
@@ -139,11 +140,17 @@ const MessageBubble = ({
         {message.replyTo && (
           <Quote quote={quote} name={quoteName} mine={mine && !isVideo} onClick={() => onJumpTo?.(message.replyTo)} />
         )}
-        {message.type === "text" && (
+        {locked && (
+          <p className="flex items-center gap-2 italic text-[14px] opacity-70">
+            <FiLock size={14} className="shrink-0" /> Can&apos;t decrypt this message on this device
+          </p>
+        )}
+
+        {!locked && message.type === "text" && (
           <p className="whitespace-pre-wrap break-words leading-relaxed text-[15px]">{message.text}</p>
         )}
 
-        {message.type === "audio" && (
+        {!locked && message.type === "audio" && (
           <AudioMessage id={message.id} src={url} duration={message.duration} mine={mine} />
         )}
 
@@ -164,7 +171,7 @@ const MessageBubble = ({
           </a>
         )}
 
-        {message.type === "file" && (
+        {!locked && message.type === "file" && (
           <div className="flex items-center gap-3 py-1 min-w-[220px]">
             <div
               className={`w-11 h-11 shrink-0 grid place-items-center rounded-lg ${

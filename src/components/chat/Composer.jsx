@@ -208,6 +208,7 @@ const Composer = ({ onSendText, onAttach, onRecord, disabled, replyTo, onCancelR
                     width={300}
                     height={380}
                     lazyLoadEmojis
+                    emojiStyle="native"
                     previewConfig={{ showPreview: false }}
                     skinTonesDisabled
                     onEmojiClick={(e) => {

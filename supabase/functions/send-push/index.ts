@@ -26,7 +26,9 @@ type Payload = {
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 
-const preview = (m: { type: string; body: string | null; file_name: string | null }) => {
+const preview = (m: { type: string; body: string | null; file_name: string | null; enc?: unknown }) => {
+  // End-to-end encrypted: the server can't read the message, so the notification can't either.
+  if (m.enc) return "🔒 New message";
   if (m.type === "image") return "📷 Photo" + (m.body ? ` · ${m.body}` : "");
   if (m.type === "audio") return "🎤 Voice message";
   if (m.type === "video") return "⭕ Video message";

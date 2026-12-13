@@ -14,6 +14,7 @@ import Calls from "./chat/Calls";
 import { LogoMark, Wordmark } from "./ui/Logo";
 import { useAuth } from "../lib/AuthContext";
 import { useMessenger } from "../lib/useMessenger";
+import * as e2ee from "../lib/e2ee";
 import { useCalls } from "../lib/useCalls";
 import { enablePush, forgetPushOnLogout, getPushState, refreshPushSubscription } from "../lib/push";
 import * as api from "../lib/api";
@@ -205,6 +206,7 @@ const Messenger = () => {
   // ---------- account ----------
   const logout = async () => {
     await forgetPushOnLogout(); // this device stops getting this account's notifications
+    await e2ee.forgetDevice(me.id); // encryption keys leave this device too
     await signOut();
     navigate("/login");
   };

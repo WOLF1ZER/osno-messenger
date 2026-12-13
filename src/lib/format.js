@@ -63,6 +63,7 @@ export const initials = (name = "") =>
 
 export const messagePreview = (m) => {
   if (!m) return "No messages yet";
+  if (m.locked) return "🔒 Encrypted message";
   if (m.type === "system") return m.text ?? m.caption ?? "";
   if (m.type === "audio") return "Voice message";
   if (m.type === "video") return "⭕ Video message";

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { MdOutlineKeyboardArrowLeft } from "react-icons/md";
-import { FiPhone, FiInfo, FiClock, FiVideo, FiUsers, FiArrowDown } from "react-icons/fi";
+import { FiPhone, FiInfo, FiClock, FiVideo, FiUsers, FiArrowDown, FiLock, FiAlertTriangle } from "react-icons/fi";
 import Avatar from "../ui/Avatar";
 import MessageBubble from "./MessageBubble";
 import Composer from "./Composer";
@@ -9,6 +9,7 @@ import VideoNoteRecorder from "./VideoNoteRecorder";
 import FileSender from "./FileSender";
 import MessageActions from "./MessageActions";
 import { formatDayLabel, isNewDay } from "../../lib/format";
+import * as e2ee from "../../lib/e2ee";
 
 /** Unified chat window (replaces the duplicated Inbox / InboxMobile). */
 const Conversation = ({
@@ -60,7 +61,33 @@ const Conversation = ({
   };
 
   useEffect(() => setEditing(null), [chat.id]);
-  const canEdit = (m) => m?.sentByMe && !m.pending && !m.failed && ["text", "image", "file"].includes(m.type);
+
+  // encryption status of the people in this chat
+  const [security, setSecurity] = useState(null); // { kind: "changed" | "none" | "group-missing", ... }
+  const memberKey = chat.memberIds.join(",");
+  useEffect(() => {
+    let alive = true;
+    setSecurity(null);
+    (async () => {
+      try {
+        if (!chat.isGroup) {
+          const r = await e2ee.checkContact(chat.userId);
+          if (!alive) return;
+          if (r.status === "changed") setSecurity({ kind: "changed", fp: r.fp });
+          else if (r.status === "none") setSecurity({ kind: "none" });
+        } else {
+          const { missing } = await e2ee.recipientsFor(memberKey.split(","));
+          if (alive && missing.length) setSecurity({ kind: "group-missing", ids: missing });
+        }
+      } catch (e) {
+        console.warn("security check", e);
+      }
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [chat.id, chat.isGroup, chat.userId, memberKey]);
+  const canEdit = (m) => m?.sentByMe && !m.locked && !m.pending && !m.failed && ["text", "image", "file"].includes(m.type);
   const canDelete = (m) => m && !m.pending && m.type !== "system" && (m.sentByMe || (chat.isGroup && chat.role === "owner"));
 
   const startReply = (m) => {
@@ -123,6 +150,39 @@ const Conversation = ({
         </div>
       )}
 
+      {/* Encryption warnings */}
+      {security && (
+        <div className="shrink-0 flex items-start gap-3 px-4 sm:px-6 py-2.5 border-b border-white/10 bg-white/[0.04] text-sm z-10">
+          <FiAlertTriangle size={16} className="shrink-0 mt-0.5 text-white" />
+          <p className="flex-1 min-w-0 text-ink-200 [overflow-wrap:anywhere]">
+            {security.kind === "changed" && <>{user.name}&apos;s security code changed — a new device or new keys. Verify it if you weren&apos;t expecting this.</>}
+            {security.kind === "none" && <>{user.name} hasn&apos;t set up encryption yet. Messages can be sent once they open the latest version of OSNO.</>}
+            {security.kind === "group-missing" && (
+              <>
+                {security.ids.map((id) => users?.[id]?.name ?? "A member").join(", ")} {security.ids.length > 1 ? "haven't" : "hasn't"} set up
+                encryption yet and won&apos;t be able to read new messages.
+              </>
+            )}
+          </p>
+          {security.kind === "changed" && (
+            <div className="flex gap-2 shrink-0">
+              <button onClick={onShowInfo} className="h-8 px-3 rounded-full border border-white/25 text-xs font-semibold uppercase tracking-wider text-white">
+                Verify
+              </button>
+              <button
+                onClick={() => {
+                  e2ee.trustContact(chat.userId, security.fp, false);
+                  setSecurity(null);
+                }}
+                className="h-8 px-3 rounded-full bg-white text-black text-xs font-semibold uppercase tracking-wider"
+              >
+                OK
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+
       {/* Messages (bottom-anchored) */}
       <div className="relative flex-1 min-h-0">
       <div ref={scrollRef} onScroll={onScroll} className="h-full overflow-y-auto flex flex-col-reverse px-3 sm:px-6 bg-grid">
@@ -131,6 +191,14 @@ const Conversation = ({
           <div className="flex justify-center pt-4">
             <span className="flex items-center gap-2 glass px-4 py-2 eyebrow text-ink-200">
               <FiClock size={12} /> Messages disappear after 24 hours
+            </span>
+          </div>
+        )}
+        {!chat.hasMore && (
+          <div className="flex justify-center pt-4">
+            <span className="max-w-sm text-center flex items-start gap-2 px-4 py-2 rounded-2xl bg-white/[0.05] border border-white/10 text-xs text-ink-300">
+              <FiLock size={12} className="shrink-0 mt-0.5" />
+              Messages are end-to-end encrypted. No one outside this chat, not even OSNO, can read them.
             </span>
           </div>
         )}

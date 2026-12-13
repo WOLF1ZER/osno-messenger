@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { signFileUrl } from "./api";
+import { decryptFile } from "./e2ee";
 
 // Private files need short-lived signed URLs. Cache them so each file is signed once per ~50 min.
 const cache = new Map(); // path -> { url, expires } | Promise
@@ -21,26 +22,65 @@ const getUrl = (path) => {
   return p;
 };
 
-/** URL for a message's file: the local preview while uploading, otherwise a signed URL. */
+// End-to-end encrypted files: download the locked bytes, unlock them here, show a local blob URL.
+// Kept for the session (blob URLs only exist in this tab).
+const plainCache = new Map(); // path -> objectURL | Promise
+const MAX_PLAIN = 150;
+
+const getPlainUrl = (path, fileKey, fileIv, mimeType) => {
+  const hit = plainCache.get(path);
+  if (hit) return hit instanceof Promise ? hit : Promise.resolve(hit);
+  const p = getUrl(path)
+    .then((url) => fetch(url))
+    .then((res) => {
+      if (!res.ok) throw new Error(`download failed (${res.status})`);
+      return res.arrayBuffer();
+    })
+    .then((bytes) => decryptFile(bytes, fileKey, fileIv, mimeType || "application/octet-stream"))
+    .then((blob) => {
+      const url = URL.createObjectURL(blob);
+      plainCache.set(path, url);
+      if (plainCache.size > MAX_PLAIN) {
+        const [oldPath, oldUrl] = plainCache.entries().next().value;
+        plainCache.delete(oldPath);
+        if (typeof oldUrl === "string") URL.revokeObjectURL(oldUrl);
+      }
+      return url;
+    })
+    .catch((err) => {
+      plainCache.delete(path);
+      throw err;
+    });
+  plainCache.set(path, p);
+  return p;
+};
+
+const cachedNow = (path, encrypted) => {
+  if (!path) return null;
+  if (encrypted) {
+    const hit = plainCache.get(path);
+    return typeof hit === "string" ? hit : null;
+  }
+  const hit = cache.get(path);
+  return hit && !(hit instanceof Promise) && hit.expires > Date.now() ? hit.url : null;
+};
+
+/** URL for a message's file: the local preview while uploading, otherwise a (decrypted) URL. */
 export const useFileUrl = (message) => {
-  const { localUrl, filePath } = message ?? {};
-  const [url, setUrl] = useState(() => {
-    if (localUrl) return localUrl;
-    const hit = filePath && cache.get(filePath);
-    return hit && !(hit instanceof Promise) && hit.expires > Date.now() ? hit.url : null;
-  });
+  const { localUrl, filePath, fileKey, fileIv, mimeType } = message ?? {};
+  const [url, setUrl] = useState(() => localUrl ?? cachedNow(filePath, Boolean(fileKey)));
 
   useEffect(() => {
     if (localUrl) return setUrl(localUrl);
     if (!filePath) return;
     let alive = true;
-    getUrl(filePath)
+    (fileKey ? getPlainUrl(filePath, fileKey, fileIv, mimeType) : getUrl(filePath))
       .then((u) => alive && setUrl(u))
       .catch((e) => console.error("Could not load file", e));
     return () => {
       alive = false;
     };
-  }, [localUrl, filePath]);
+  }, [localUrl, filePath, fileKey, fileIv, mimeType]);
 
   return url;
 };

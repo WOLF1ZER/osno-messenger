@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { IoClose } from "react-icons/io5";
-import { FiSettings, FiLock, FiFolder, FiPhone, FiVideo, FiBellOff, FiTrash2 } from "react-icons/fi";
+import { FiSettings, FiLock, FiFolder, FiPhone, FiVideo, FiBellOff, FiTrash2, FiShield } from "react-icons/fi";
 import { MdPushPin, MdBlock, MdDeleteOutline } from "react-icons/md";
 import Avatar from "../ui/Avatar";
 import DisplayName from "../ui/DisplayName";
@@ -9,6 +9,7 @@ import Toggle from "../ui/Toggle";
 import Modal from "../ui/Modal";
 import SharedFiles from "./SharedFiles";
 import ClearHistoryModal from "./ClearHistoryModal";
+import SafetyNumber from "../security/SafetyNumber";
 
 /** Details about the person you're chatting with (was ChatUserData). */
 const ContactInfo = ({ chat, user, onClose, onCall, onTogglePin, onToggleMute, onToggleBlock, onTogglePrivate, onDelete, onClearHistory }) => {
@@ -69,6 +70,10 @@ const ContactInfo = ({ chat, user, onClose, onCall, onTogglePin, onToggleMute, o
               <MdDeleteOutline size={19} />
             </button>
           </div>
+        </Accordion>
+
+        <Accordion title="Encryption" icon={FiShield} open={open === "encryption"} onToggle={() => toggle("encryption")}>
+          {open === "encryption" && <SafetyNumber userId={user.id} name={user.name} />}
         </Accordion>
 
         <Accordion title="Privacy" icon={FiLock} open={open === "privacy"} onToggle={() => toggle("privacy")}>

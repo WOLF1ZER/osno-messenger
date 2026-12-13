@@ -1,5 +1,6 @@
 import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
 import Messenger from "./components/Messenger";
+import EncryptionGate from "./components/security/EncryptionGate";
 import Login from "./components/auth/Login";
 import SetupRequired from "./components/SetupRequired";
 import { LogoMark } from "./components/ui/Logo";
@@ -30,7 +31,7 @@ const App = () => {
     <AuthProvider>
       <BrowserRouter>
         <Routes>
-          <Route path="/" element={<RequireAuth><Messenger /></RequireAuth>} />
+          <Route path="/" element={<RequireAuth><EncryptionGate><Messenger /></EncryptionGate></RequireAuth>} />
           <Route path="/login" element={<GuestOnly><Login /></GuestOnly>} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
