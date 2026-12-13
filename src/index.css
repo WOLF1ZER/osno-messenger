@@ -3,8 +3,43 @@
 @tailwind utilities;
 
 @layer base {
-  :root {
+  /* ---------- themes: the whole palette in one place ---------- */
+  :root,
+  [data-theme="dark"] {
     color-scheme: dark;
+    --c-white: 255 255 255; /* foreground ("white" in class names) */
+    --c-black: 0 0 0; /* background ("black" in class names) */
+    --ink-950: 0 0 0;
+    --ink-900: 10 10 10;
+    --ink-850: 15 15 16;
+    --ink-800: 20 20 21;
+    --ink-700: 28 28 30;
+    --ink-600: 42 42 45;
+    --ink-500: 58 58 61;
+    --ink-400: 107 107 112;
+    --ink-300: 154 154 160;
+    --ink-200: 200 200 204;
+    --ink-100: 233 233 236;
+    --shadow: 0 0 0;
+    --shadow-strength: 0.8;
+  }
+  [data-theme="light"] {
+    color-scheme: light;
+    --c-white: 14 14 16;
+    --c-black: 246 246 247;
+    --ink-950: 255 255 255;
+    --ink-900: 252 252 253;
+    --ink-850: 246 246 247;
+    --ink-800: 239 239 241;
+    --ink-700: 228 228 231;
+    --ink-600: 212 212 216;
+    --ink-500: 186 186 192;
+    --ink-400: 104 104 110;
+    --ink-300: 78 78 84;
+    --ink-200: 52 52 56;
+    --ink-100: 26 26 29;
+    --shadow: 30 30 40;
+    --shadow-strength: 0.18;
   }
   /* App-like page: the document never scrolls, bounces or pans sideways — only lists inside it scroll. */
   html,
@@ -32,9 +67,9 @@
     width: 100%;
     overflow: hidden;
     background:
-      radial-gradient(1200px 600px at 80% -10%, rgba(255, 255, 255, 0.07), transparent 60%),
-      radial-gradient(900px 500px at -10% 110%, rgba(255, 255, 255, 0.05), transparent 60%),
-      #000;
+      radial-gradient(1200px 600px at 80% -10%, rgb(var(--c-white) / 0.07), transparent 60%),
+      radial-gradient(900px 500px at -10% 110%, rgb(var(--c-white) / 0.05), transparent 60%),
+      rgb(var(--c-black));
   }
   /* pages inside #root use its background, so there's no seam under the status bar */
   #root > .bg-space {
@@ -52,20 +87,20 @@
     @apply bg-white text-black;
   }
   :focus-visible {
-    outline: 1px solid rgba(255, 255, 255, 0.8);
+    outline: 1px solid rgb(var(--c-white) / 0.8);
     outline-offset: 2px;
   }
   /* thin, quiet scrollbars */
   * {
     scrollbar-width: thin;
-    scrollbar-color: rgba(255, 255, 255, 0.12) transparent;
+    scrollbar-color: rgb(var(--c-white) / 0.12) transparent;
   }
   *::-webkit-scrollbar {
     width: 6px;
     height: 6px;
   }
   *::-webkit-scrollbar-thumb {
-    background: rgba(255, 255, 255, 0.12);
+    background: rgb(var(--c-white) / 0.12);
     border-radius: 999px;
   }
 }
@@ -74,11 +109,11 @@
   /* Frosted glass surface */
   .glass {
     @apply bg-white/[0.04] border border-white/10 backdrop-blur-xl;
-    box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.06), 0 20px 40px -20px rgba(0, 0, 0, 0.8);
+    box-shadow: inset 0 1px 0 0 rgb(var(--c-white) / 0.06), 0 20px 40px -20px rgb(var(--shadow) / var(--shadow-strength));
   }
   .glass-strong {
     @apply bg-ink-900/90 border border-white/10 backdrop-blur-2xl;
-    box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.07), 0 30px 60px -20px rgba(0, 0, 0, 0.9);
+    box-shadow: inset 0 1px 0 0 rgb(var(--c-white) / 0.07), 0 30px 60px -20px rgb(var(--shadow) / var(--shadow-strength));
   }
 
   /* SpaceX-style uppercase label */
@@ -140,19 +175,19 @@
     padding-top: env(safe-area-inset-top);
   }
   .logo-mono {
-    filter: drop-shadow(0 0 18px rgba(255, 255, 255, 0.08));
+    filter: drop-shadow(0 0 18px rgb(var(--c-white) / 0.08));
   }
   /* subtle space backdrop */
   .bg-space {
     background:
-      radial-gradient(1200px 600px at 80% -10%, rgba(255, 255, 255, 0.07), transparent 60%),
-      radial-gradient(900px 500px at -10% 110%, rgba(255, 255, 255, 0.05), transparent 60%),
-      #000;
+      radial-gradient(1200px 600px at 80% -10%, rgb(var(--c-white) / 0.07), transparent 60%),
+      radial-gradient(900px 500px at -10% 110%, rgb(var(--c-white) / 0.05), transparent 60%),
+      rgb(var(--c-black));
   }
   .bg-grid {
     background-image:
-      linear-gradient(rgba(255, 255, 255, 0.025) 1px, transparent 1px),
-      linear-gradient(90deg, rgba(255, 255, 255, 0.025) 1px, transparent 1px);
+      linear-gradient(rgb(var(--c-white) / 0.025) 1px, transparent 1px),
+      linear-gradient(90deg, rgb(var(--c-white) / 0.025) 1px, transparent 1px);
     background-size: 48px 48px;
   }
 }
@@ -161,12 +196,24 @@
 .EmojiPickerReact.epr-dark-theme {
   --epr-bg-color: #0a0a0a !important;
   --epr-category-label-bg-color: rgba(10, 10, 10, 0.92) !important;
-  --epr-picker-border-color: rgba(255, 255, 255, 0.1) !important;
-  --epr-search-input-bg-color: rgba(255, 255, 255, 0.05) !important;
-  --epr-hover-bg-color: rgba(255, 255, 255, 0.1) !important;
-  --epr-focus-bg-color: rgba(255, 255, 255, 0.15) !important;
+  --epr-picker-border-color: rgb(var(--c-white) / 0.1) !important;
+  --epr-search-input-bg-color: rgb(var(--c-white) / 0.05) !important;
+  --epr-hover-bg-color: rgb(var(--c-white) / 0.1) !important;
+  --epr-focus-bg-color: rgb(var(--c-white) / 0.15) !important;
   --epr-highlight-color: #fff !important;
-  --epr-search-border-color: rgba(255, 255, 255, 0.5) !important;
+  --epr-search-border-color: rgb(var(--c-white) / 0.5) !important;
+  --epr-picker-border-radius: 0 !important;
+}
+
+.EmojiPickerReact.epr-light-theme {
+  --epr-bg-color: #fcfcfd !important;
+  --epr-category-label-bg-color: rgba(252, 252, 253, 0.92) !important;
+  --epr-picker-border-color: rgba(14, 14, 16, 0.1) !important;
+  --epr-search-input-bg-color: rgba(14, 14, 16, 0.04) !important;
+  --epr-hover-bg-color: rgba(14, 14, 16, 0.08) !important;
+  --epr-focus-bg-color: rgba(14, 14, 16, 0.12) !important;
+  --epr-highlight-color: #0e0e10 !important;
+  --epr-search-border-color: rgba(14, 14, 16, 0.5) !important;
   --epr-picker-border-radius: 0 !important;
 }
 

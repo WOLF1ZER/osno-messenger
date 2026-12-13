@@ -9,6 +9,10 @@ import DisplayName from "../ui/DisplayName";
 import InstallApp from "../ui/InstallApp";
 import NotificationSettings from "./NotificationSettings";
 import EncryptionSettings from "../security/EncryptionSettings";
+import AppearanceSettings from "./AppearanceSettings";
+import TwoStepSettings from "../security/TwoStepSettings";
+import DevicesSettings from "../security/DevicesSettings";
+import SignInMethods from "../security/SignInMethods";
 import Modal from "../ui/Modal";
 import { isUsernameAvailable, USERNAME_RE } from "../../lib/api";
 
@@ -278,7 +282,7 @@ const Profile = ({ me, onSave, onAvatarChange, onAvatarRemove, onChangePassword,
         </Accordion>
 
         {/* Password */}
-        <Accordion title="Password & security" icon={FiShield} open={open === "password"} onToggle={() => toggle("password")}>
+        <Accordion title="Password" icon={FiShield} open={open === "password"} onToggle={() => toggle("password")}>
           <form onSubmit={submitPassword} className="space-y-4 pt-4">
             {[
               ["old", "Current password", "current-password"],
@@ -306,6 +310,12 @@ const Profile = ({ me, onSave, onAvatarChange, onAvatarRemove, onChangePassword,
           </form>
         </Accordion>
 
+        <AppearanceSettings open={open === "appearance"} onToggle={() => toggle("appearance")} />
+
+        <p className="eyebrow pt-4 px-1">Security</p>
+        <TwoStepSettings open={open === "twostep"} onToggle={() => toggle("twostep")} />
+        <DevicesSettings open={open === "devices"} onToggle={() => toggle("devices")} />
+        <SignInMethods open={open === "signin"} onToggle={() => toggle("signin")} />
         <EncryptionSettings userId={me.id} open={open === "encryption"} onToggle={() => toggle("encryption")} />
 
         <NotificationSettings />

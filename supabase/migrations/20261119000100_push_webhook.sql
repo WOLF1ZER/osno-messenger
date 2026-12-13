@@ -15,10 +15,10 @@ create or replace function public.notify_push()
 returns trigger language plpgsql security definer set search_path = public as $$
 begin
   perform net.http_post(
-    url     := 'https://gezfjhmyradxejwrulve.supabase.co/functions/v1/send-push',
+    url     := 'https://<project-ref>.supabase.co/functions/v1/send-push',
     headers := jsonb_build_object(
                  'Content-Type', 'application/json',
-                 'x-webhook-secret', 'Zxrstj6zmQY_0TpG-_AOboSJqcqtko1hHmJpU-9sFJE'),
+                 'x-webhook-secret', '<webhook-secret>'),
     body    := jsonb_build_object('table', TG_TABLE_NAME, 'record', jsonb_build_object('id', new.id)),
     timeout_milliseconds := 5000
   );

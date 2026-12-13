@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
-import { FiCornerUpLeft, FiCopy, FiCheck, FiEdit2, FiTrash2 } from "react-icons/fi";
+import { FiCornerUpLeft, FiCornerUpRight, FiCopy, FiCheck, FiEdit2, FiTrash2, FiCheckSquare } from "react-icons/fi";
 import { messagePreview } from "../../lib/format";
 
 const QUICK_REACTIONS = ["👍", "❤️", "😂", "😮", "😢", "🔥"];
@@ -9,7 +9,9 @@ const QUICK_REACTIONS = ["👍", "❤️", "😂", "😮", "😢", "🔥"];
  * Menu for one message (long-press on phones, right-click / hover button on desktop):
  * quick reactions, reply, copy. Bottom sheet on phones, small card on larger screens.
  */
-const MessageActions = ({ message, myReaction, onReact, onReply, onClose, canEdit, canDelete, deleteNote, onEdit, onDelete }) => {
+const MessageActions = ({
+  message, myReaction, onReact, onReply, onClose, canEdit, canDelete, deleteNote, onEdit, onDelete, canForward, onForward, onSelect,
+}) => {
   const [copied, setCopied] = useState(false);
   const [confirming, setConfirming] = useState(false);
 
@@ -106,6 +108,17 @@ const MessageActions = ({ message, myReaction, onReact, onReply, onClose, canEdi
                   >
                     <FiCornerUpLeft size={18} /> Reply
                   </button>
+                  {canForward && (
+                    <button
+                      onClick={() => {
+                        onForward?.();
+                        onClose();
+                      }}
+                      className={item}
+                    >
+                      <FiCornerUpRight size={18} /> Forward
+                    </button>
+                  )}
                   {canEdit && (
                     <button
                       onClick={() => {
@@ -122,6 +135,15 @@ const MessageActions = ({ message, myReaction, onReact, onReply, onClose, canEdi
                       {copied ? <FiCheck size={18} /> : <FiCopy size={18} />} {copied ? "Copied" : "Copy text"}
                     </button>
                   )}
+                  <button
+                    onClick={() => {
+                      onSelect?.();
+                      onClose();
+                    }}
+                    className={item}
+                  >
+                    <FiCheckSquare size={18} /> Select
+                  </button>
                   {canDelete && (
                     <button onClick={() => setConfirming(true)} className={`${item} text-ink-200`}>
                       <FiTrash2 size={18} /> Delete

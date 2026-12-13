@@ -4,6 +4,7 @@ import { AnimatePresence, motion } from "framer-motion";
 import { FiEye, FiEyeOff, FiArrowRight } from "react-icons/fi";
 import { LogoMark, Wordmark } from "../ui/Logo";
 import InstallApp from "../ui/InstallApp";
+import SocialLogin from "./SocialLogin";
 import { supabase } from "../../lib/supabase";
 import { useAuth } from "../../lib/AuthContext";
 
@@ -217,6 +218,7 @@ const Login = () => {
                 </p>
               )}
             </form>
+            <SocialLogin onError={setError} />
           </div>
         </motion.div>
       </div>

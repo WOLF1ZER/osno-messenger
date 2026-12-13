@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { supabase } from "./supabase";
 import * as api from "./api";
 import * as e2ee from "./e2ee";
+import { getPlainBlob } from "./useFileUrl";
 import { formatLastSeen, uuid } from "./format";
 import { playMessagePing } from "./sounds";
 
@@ -312,6 +313,7 @@ export const useMessenger = (me) => {
           throw new Error(`${names} needs to open the latest version of OSNO once before you can send encrypted messages.`);
         }
         const payload = { t: draft.text ?? draft.caption ?? undefined, fn: draft.fileName, mt: draft.mimeType, d: draft.duration };
+        if (draft.forwardedFrom) payload.fw = draft.forwardedFrom;
         let filePath = null;
         if (file) {
           const sealedFile = await e2ee.encryptFile(file);
@@ -375,6 +377,56 @@ export const useMessenger = (me) => {
         ),
       ),
     );
+
+  // ---------------- forwarding ----------------
+  /**
+   * Forward messages to other chats. Nothing is copied on the server: each message is decrypted
+   * here and encrypted again for the target chat (files too: downloaded, re-encrypted with a new
+   * key and uploaded into the target chat), so people in the target chat get no access to the
+   * original chat. "Forwarded from" travels inside the encryption.
+   */
+  const MAX_FORWARD = 30;
+  const forwardMessages = async (messages, chatIds, { showSender = true } = {}) => {
+    const list = messages
+      .filter((m) => m && !m.locked && !m.deleted && !m.pending && !m.failed && m.type !== "system")
+      .sort((a, b) => a.timestamp - b.timestamp)
+      .slice(0, MAX_FORWARD);
+    const targets = [...new Set(chatIds)].slice(0, 10);
+    if (!list.length || !targets.length) return;
+    // files are prepared once, then sent to every target
+    const files = new Map();
+    for (const m of list) {
+      if (m.type === "text") continue;
+      try {
+        const blob = await getPlainBlob(m);
+        files.set(m.id, new File([blob], m.fileName || "file", { type: m.mimeType || blob.type }));
+      } catch (e) {
+        fail(e, "Couldn't forward a file");
+      }
+    }
+    for (const chatId of targets) {
+      for (const m of list) {
+        const origin = m.forwardedFrom ?? { n: (m.sentByMe ? me?.name : peopleRef.current[m.senderId]?.name) ?? null };
+        const file = files.get(m.id);
+        if (m.type !== "text" && !file) continue;
+        await send(
+          chatId,
+          {
+            type: m.type,
+            text: m.type === "text" ? m.text : undefined,
+            caption: m.type === "text" ? undefined : m.caption,
+            fileName: file?.name,
+            fileSize: file?.size,
+            mimeType: file?.type,
+            duration: m.duration,
+            localUrl: file ? URL.createObjectURL(file) : undefined,
+            forwardedFrom: showSender ? origin : { n: null },
+          },
+          file,
+        );
+      }
+    }
+  };
 
   // ---------------- edit / delete / clear ----------------
   const patchLastMessage = (chatId, msg) =>
@@ -680,6 +732,7 @@ export const useMessenger = (me) => {
     sendVideoNote,
     editMessage,
     deleteMessages,
+    forwardMessages,
     clearHistory,
     setGroupPhoto: async (chatId, file) => {
       const url = await api.setGroupAvatar(chatId, file, groupAvatars[chatId]);

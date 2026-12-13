@@ -3,15 +3,26 @@ import { Room, RoomEvent, Track } from "livekit-client";
 import { LIVEKIT_URL } from "./supabase";
 import { getLivekitToken } from "./api";
 
+// Sharing the screen: desktop browsers only (phones' browsers can't capture the screen).
+const canShareScreen = () =>
+  typeof navigator !== "undefined" &&
+  Boolean(navigator.mediaDevices?.getDisplayMedia) &&
+  !/Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent);
+
+const isIOS = () =>
+  /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+
 /** Snapshot of one person in the room, for rendering a tile. */
 const snapshot = (p, isLocal, speakers) => {
   const cam = p.getTrackPublication(Track.Source.Camera);
   const mic = p.getTrackPublication(Track.Source.Microphone);
+  const screen = p.getTrackPublication(Track.Source.ScreenShare);
   return {
     id: p.identity,
     name: p.name || p.identity,
     isLocal,
     videoTrack: cam?.track && !cam.isMuted ? cam.track : null,
+    screenTrack: screen?.track && !screen.isMuted ? screen.track : null,
     micOn: Boolean(mic?.track) && !mic.isMuted,
     speaking: speakers.has(p.identity),
   };
@@ -29,6 +40,7 @@ export const useLiveKitRoom = ({ callId, enabled, video }) => {
   const [participants, setParticipants] = useState([]); // local first, then remotes
   const [micOn, setMicOn] = useState(true);
   const [camOn, setCamOn] = useState(video);
+  const [screenOn, setScreenOn] = useState(false);
   const [speakerOn, setSpeakerOn] = useState(true);
   const [error, setError] = useState(null);
   const [audioBlocked, setAudioBlocked] = useState(false); // browser autoplay policy blocked call sound
@@ -37,7 +49,13 @@ export const useLiveKitRoom = ({ callId, enabled, video }) => {
   const [output, setOutput] = useState(video ? "speaker" : "ear");
   const outputRef = useRef(output);
   const [facing, setFacing] = useState("user"); // front ("user") or back ("environment") camera
+  const facingRef = useRef("user");
   const [canFlip, setCanFlip] = useState(false);
+  // iPhone/iPad pause the mic of web apps in the background:
+  const [awayPeers, setAwayPeers] = useState(() => new Set()); // people who left the app (their sound is paused)
+  const [resumedNotice, setResumedNotice] = useState(false); // "your mic was paused while you were away"
+  const micOnRef = useRef(true);
+  const camOnRef = useRef(video);
 
   useEffect(() => {
     if (!enabled || !callId) return;
@@ -86,7 +104,11 @@ export const useLiveKitRoom = ({ callId, enabled, video }) => {
       .on(RoomEvent.TrackMuted, refresh)
       .on(RoomEvent.TrackUnmuted, refresh)
       .on(RoomEvent.LocalTrackPublished, refresh)
-      .on(RoomEvent.LocalTrackUnpublished, refresh)
+      .on(RoomEvent.LocalTrackUnpublished, (pub) => {
+        // stopped from the browser's own "Stop sharing" bar
+        if (pub?.source === Track.Source.ScreenShare && !cancelled) setScreenOn(false);
+        refresh();
+      })
       .on(RoomEvent.ParticipantConnected, refresh)
       .on(RoomEvent.ParticipantDisconnected, refresh)
       .on(RoomEvent.ActiveSpeakersChanged, (list) => {
@@ -94,6 +116,29 @@ export const useLiveKitRoom = ({ callId, enabled, video }) => {
         refresh();
       })
       .on(RoomEvent.AudioPlaybackStatusChanged, () => !cancelled && setAudioBlocked(!room.canPlaybackAudio))
+      .on(RoomEvent.DataReceived, (payload, participant) => {
+        // "away" / "back" signals from people whose phone paused the app
+        try {
+          const msg = JSON.parse(new TextDecoder().decode(payload));
+          if (!participant?.identity || !["away", "back"].includes(msg.t)) return;
+          setAwayPeers((prev) => {
+            const next = new Set(prev);
+            if (msg.t === "away") next.add(participant.identity);
+            else next.delete(participant.identity);
+            return next;
+          });
+        } catch {
+          /* not ours */
+        }
+      })
+      .on(RoomEvent.ParticipantDisconnected, (p) =>
+        setAwayPeers((prev) => {
+          if (!prev.has(p.identity)) return prev;
+          const next = new Set(prev);
+          next.delete(p.identity);
+          return next;
+        }),
+      )
       .on(RoomEvent.Disconnected, () => !cancelled && setState("idle"));
 
     (async () => {
@@ -130,6 +175,60 @@ export const useLiveKitRoom = ({ callId, enabled, video }) => {
     // applyOutput / detectCameras are stable callbacks (no deps) defined below
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [callId, enabled, video]);
+
+  /**
+   * iPhone/iPad: leaving the app pauses web-app microphones. Tell the others ("stepped away"),
+   * and when we're back restart sound + mic (+ camera) automatically.
+   */
+  useEffect(() => {
+    if (state !== "connected" || !isIOS()) return;
+    let hiddenAt = 0;
+    const send = (t) =>
+      roomRef.current?.localParticipant
+        .publishData(new TextEncoder().encode(JSON.stringify({ t })), { reliable: true, topic: "presence" })
+        .catch(() => {});
+    const recover = async () => {
+      const room = roomRef.current;
+      if (!room) return;
+      await room.startAudio().catch(() => {});
+      setAudioBlocked(!room.canPlaybackAudio);
+      const lp = room.localParticipant;
+      const dead = (pub) => !pub?.track || pub.track.mediaStreamTrack?.readyState === "ended";
+      try {
+        if (micOnRef.current && dead(lp.getTrackPublication(Track.Source.Microphone))) {
+          await lp.setMicrophoneEnabled(false);
+          await lp.setMicrophoneEnabled(true);
+        }
+        if (camOnRef.current && dead(lp.getTrackPublication(Track.Source.Camera))) {
+          await lp.setCameraEnabled(false);
+          await lp.setCameraEnabled(true, { facingMode: facingRef.current });
+        }
+      } catch (e) {
+        console.warn("recover failed", e);
+      }
+    };
+    const onChange = () => {
+      if (document.visibilityState === "hidden") {
+        hiddenAt = Date.now();
+        send("away");
+      } else if (hiddenAt) {
+        const away = Date.now() - hiddenAt;
+        hiddenAt = 0;
+        send("back");
+        recover();
+        if (away > 1500) {
+          setResumedNotice(true);
+          setTimeout(() => setResumedNotice(false), 6000);
+        }
+      }
+    };
+    document.addEventListener("visibilitychange", onChange);
+    window.addEventListener("pagehide", onChange);
+    return () => {
+      document.removeEventListener("visibilitychange", onChange);
+      window.removeEventListener("pagehide", onChange);
+    };
+  }, [state]);
 
   /** Is there more than one camera (front + back)? Labels are only known after permission. */
   const detectCameras = useCallback(async () => {
@@ -194,6 +293,7 @@ export const useLiveKitRoom = ({ callId, enabled, video }) => {
     try {
       if (track) await track.restartTrack({ facingMode: next });
       setFacing(next);
+      facingRef.current = next;
     } catch (e) {
       setError(e.message || "Couldn't switch camera");
     }
@@ -216,12 +316,14 @@ export const useLiveKitRoom = ({ callId, enabled, video }) => {
   const toggleMic = useCallback(async () => {
     const next = !micOn;
     setMicOn(next);
+    micOnRef.current = next;
     await roomRef.current?.localParticipant.setMicrophoneEnabled(next);
   }, [micOn]);
 
   const toggleCam = useCallback(async () => {
     const next = !camOn;
     setCamOn(next);
+    camOnRef.current = next;
     try {
       await roomRef.current?.localParticipant.setCameraEnabled(next, { facingMode: facing });
       if (next) detectCameras();
@@ -230,6 +332,30 @@ export const useLiveKitRoom = ({ callId, enabled, video }) => {
       setError(e.name === "NotAllowedError" ? "Camera permission was denied." : e.message);
     }
   }, [camOn, facing, detectCameras]);
+
+  /** Share this computer's screen (or a window / tab) with everyone in the call. One person at a time. */
+  const toggleScreen = useCallback(async () => {
+    const room = roomRef.current;
+    if (!room) return;
+    const next = !screenOn;
+    if (next && [...room.remoteParticipants.values()].some((p) => p.getTrackPublication(Track.Source.ScreenShare)?.track)) {
+      setError("Someone else is already sharing their screen.");
+      return;
+    }
+    try {
+      await room.localParticipant.setScreenShareEnabled(next, {
+        audio: false, // never capture computer sound by accident
+        selfBrowserSurface: "exclude", // don't offer the OSNO tab itself
+        surfaceSwitching: "include",
+        systemAudio: "exclude",
+      });
+      setScreenOn(next);
+      setError(null);
+    } catch (e) {
+      setScreenOn(false);
+      if (e.name !== "NotAllowedError") setError(e.message || "Couldn't share the screen.");
+    }
+  }, [screenOn]);
 
   const toggleSpeaker = useCallback(() => {
     const next = !speakerOn;
@@ -245,7 +371,9 @@ export const useLiveKitRoom = ({ callId, enabled, video }) => {
     state, error, participants, remotes, local,
     peerJoined: remotes.length > 0,
     micOn, camOn, speakerOn, audioBlocked, output, facing, canFlip,
+    screenOn, canShareScreen: canShareScreen(), toggleScreen,
     toggleMic, toggleCam, toggleSpeaker, toggleOutput, flipCamera, enableAudio,
+    awayPeers, resumedNotice, isIOS: isIOS(),
     audioContainerRef,
   };
 };

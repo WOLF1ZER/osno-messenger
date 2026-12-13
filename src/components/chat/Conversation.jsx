@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { MdOutlineKeyboardArrowLeft } from "react-icons/md";
-import { FiPhone, FiInfo, FiClock, FiVideo, FiUsers, FiArrowDown, FiLock, FiAlertTriangle } from "react-icons/fi";
+import { FiPhone, FiInfo, FiClock, FiVideo, FiUsers, FiArrowDown, FiLock, FiAlertTriangle, FiX, FiCopy, FiTrash2, FiCornerUpRight, FiCheck } from "react-icons/fi";
 import Avatar from "../ui/Avatar";
 import MessageBubble from "./MessageBubble";
 import Composer from "./Composer";
@@ -8,6 +8,8 @@ import AudioRecorder from "./AudioRecorder";
 import VideoNoteRecorder from "./VideoNoteRecorder";
 import FileSender from "./FileSender";
 import MessageActions from "./MessageActions";
+import ForwardPicker from "./ForwardPicker";
+import Modal from "../ui/Modal";
 import { formatDayLabel, isNewDay } from "../../lib/format";
 import * as e2ee from "../../lib/e2ee";
 
@@ -15,7 +17,14 @@ import * as e2ee from "../../lib/e2ee";
 const Conversation = ({
   chat, user, users, myId, quotes, onNeedQuotes, onReact, ongoingCall, onJoinCall, onBack, onShowInfo, onCall,
   onSendText, onSendAudio, onSendVideoNote, onSendFiles, onUnblock, onLoadOlder, onEditMessage, onDeleteMessage,
+  onDeleteMessages, forwardTargets, onForward,
 }) => {
+  // selecting messages with ticks (forward / copy / delete several)
+  const [selecting, setSelecting] = useState(false);
+  const [selected, setSelected] = useState([]); // message ids, in tap order
+  const [forwarding, setForwarding] = useState(null); // messages being forwarded
+  const [confirmBulkDelete, setConfirmBulkDelete] = useState(false);
+  const [copiedSel, setCopiedSel] = useState(false);
   const [editing, setEditing] = useState(null); // my message being edited
   const [recorder, setRecorder] = useState(null); // null | { mode: "audio" | "video", autoStart }
   const [filesOpen, setFilesOpen] = useState(false);
@@ -60,7 +69,37 @@ const Conversation = ({
     setTimeout(() => setHighlighted((h) => (h === id ? null : h)), 1600);
   };
 
-  useEffect(() => setEditing(null), [chat.id]);
+  useEffect(() => {
+    setEditing(null);
+    setSelecting(false);
+    setSelected([]);
+  }, [chat.id]);
+  const stopSelecting = useCallback(() => {
+    setSelecting(false);
+    setSelected([]);
+  }, []);
+  useEffect(() => {
+    if (!selecting) return;
+    const onKey = (e) => e.key === "Escape" && stopSelecting();
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [selecting, stopSelecting]);
+  const toggleSelect = (m) => {
+    if (m.type === "system" || m.pending || m.failed) return;
+    setSelected((ids) => {
+      const next = ids.includes(m.id) ? ids.filter((x) => x !== m.id) : ids.length >= 50 ? ids : [...ids, m.id];
+      if (!next.length) setSelecting(false);
+      return next;
+    });
+  };
+  const startSelecting = (m) => {
+    setReplyTo(null);
+    setEditing(null);
+    setSelecting(true);
+    setSelected(m ? [m.id] : []);
+  };
+  // forwarding is off in private-mode chats (those messages are meant to disappear)
+  const canForward = (m) => m && !chat.privateMode && !m.locked && !m.pending && !m.failed && m.type !== "system";
 
   // encryption status of the people in this chat
   const [security, setSecurity] = useState(null); // { kind: "changed" | "none" | "group-missing", ... }
@@ -89,6 +128,10 @@ const Conversation = ({
   }, [chat.id, chat.isGroup, chat.userId, memberKey]);
   const canEdit = (m) => m?.sentByMe && !m.locked && !m.pending && !m.failed && ["text", "image", "file"].includes(m.type);
   const canDelete = (m) => m && !m.pending && m.type !== "system" && (m.sentByMe || (chat.isGroup && chat.role === "owner"));
+  const selectedMsgs = chat.messages.filter((m) => selected.includes(m.id));
+  const selCopyText = selectedMsgs.map((m) => m.text ?? m.caption).filter(Boolean).join("\n\n");
+  const selCanDelete = selectedMsgs.length > 0 && selectedMsgs.every(canDelete);
+  const selCanForward = selectedMsgs.length > 0 && selectedMsgs.every(canForward);
 
   const startReply = (m) => {
     setEditing(null);
@@ -104,33 +147,75 @@ const Conversation = ({
   return (
     <div className="flex flex-col h-full min-h-0 relative">
       {/* Header */}
-      <header className="shrink-0 flex items-center justify-between gap-3 px-2 sm:px-5 pt-safe h-[calc(72px+env(safe-area-inset-top))] border-b border-white/10 bg-black/90 backdrop-blur-xl z-10">
-        <div className="flex items-center gap-1 min-w-0">
-          <button onClick={onBack} className="icon-btn md:hidden" aria-label="Back to chats">
-            <MdOutlineKeyboardArrowLeft size={28} />
-          </button>
-          <button onClick={onShowInfo} className="flex items-center gap-3 min-w-0 text-left rounded-full pr-3 hover:bg-white/[0.04] transition-colors">
-            <Avatar name={user.name} src={user.avatar} online={user.online} group={chat.isGroup} />
-            <div className="min-w-0">
-              <h2 className="font-display uppercase tracking-wider font-semibold text-white text-lg leading-tight truncate">
-                {user.name}
-              </h2>
-              <p className="text-xs text-ink-400 truncate">{chat.blocked ? "Blocked" : user.status}</p>
-            </div>
-          </button>
-        </div>
-        <div className="flex items-center gap-1">
-          <button onClick={() => onCall(false)} className="icon-btn" aria-label="Voice call" title="Voice call" disabled={chat.blocked}>
-            <FiPhone size={19} />
-          </button>
-          <button onClick={() => onCall(true)} className="icon-btn" aria-label="Video call" title="Video call" disabled={chat.blocked}>
-            <FiVideo size={19} />
-          </button>
-          <button onClick={onShowInfo} className="icon-btn" aria-label="Chat info" title="Chat info">
-            <FiInfo size={19} />
-          </button>
-        </div>
-      </header>
+      {selecting ? (
+        <header className="shrink-0 flex items-center justify-between gap-3 px-2 sm:px-5 pt-safe h-[calc(72px+env(safe-area-inset-top))] border-b border-white/10 bg-black/90 backdrop-blur-xl z-10">
+          <div className="flex items-center gap-2 min-w-0">
+            <button onClick={stopSelecting} className="icon-btn" aria-label="Cancel selection">
+              <FiX size={22} />
+            </button>
+            <h2 className="font-display uppercase tracking-wider font-semibold text-white text-lg">{selected.length} selected</h2>
+          </div>
+          <div className="flex items-center gap-1">
+            <button
+              onClick={async () => {
+                try {
+                  await navigator.clipboard.writeText(selCopyText);
+                  setCopiedSel(true);
+                  setTimeout(() => setCopiedSel(false), 1200);
+                } catch {
+                  /* clipboard blocked */
+                }
+              }}
+              disabled={!selCopyText}
+              className="icon-btn disabled:opacity-30"
+              aria-label="Copy text"
+              title="Copy text"
+            >
+              {copiedSel ? <FiCheck size={19} /> : <FiCopy size={19} />}
+            </button>
+            <button onClick={() => setConfirmBulkDelete(true)} disabled={!selCanDelete} className="icon-btn disabled:opacity-30" aria-label="Delete" title={selCanDelete ? "Delete" : "You can only delete your own messages"}>
+              <FiTrash2 size={19} />
+            </button>
+            <button
+              onClick={() => setForwarding(selectedMsgs)}
+              disabled={!selCanForward}
+              className="icon-btn disabled:opacity-30"
+              aria-label="Forward"
+              title={chat.privateMode ? "Forwarding is off in private mode" : "Forward"}
+            >
+              <FiCornerUpRight size={20} />
+            </button>
+          </div>
+        </header>
+      ) : (
+        <header className="shrink-0 flex items-center justify-between gap-3 px-2 sm:px-5 pt-safe h-[calc(72px+env(safe-area-inset-top))] border-b border-white/10 bg-black/90 backdrop-blur-xl z-10">
+          <div className="flex items-center gap-1 min-w-0">
+            <button onClick={onBack} className="icon-btn md:hidden" aria-label="Back to chats">
+              <MdOutlineKeyboardArrowLeft size={28} />
+            </button>
+            <button onClick={onShowInfo} className="flex items-center gap-3 min-w-0 text-left rounded-full pr-3 hover:bg-white/[0.04] transition-colors">
+              <Avatar name={user.name} src={user.avatar} online={user.online} group={chat.isGroup} />
+              <div className="min-w-0">
+                <h2 className="font-display uppercase tracking-wider font-semibold text-white text-lg leading-tight truncate">
+                  {user.name}
+                </h2>
+                <p className="text-xs text-ink-400 truncate">{chat.blocked ? "Blocked" : user.status}</p>
+              </div>
+            </button>
+          </div>
+          <div className="flex items-center gap-1">
+            <button onClick={() => onCall(false)} className="icon-btn" aria-label="Voice call" title="Voice call" disabled={chat.blocked}>
+              <FiPhone size={19} />
+            </button>
+            <button onClick={() => onCall(true)} className="icon-btn" aria-label="Video call" title="Video call" disabled={chat.blocked}>
+              <FiVideo size={19} />
+            </button>
+            <button onClick={onShowInfo} className="icon-btn" aria-label="Chat info" title="Chat info">
+              <FiInfo size={19} />
+            </button>
+          </div>
+        </header>
+      )}
 
       {/* A group call is going on in this chat */}
       {ongoingCall && (
@@ -249,6 +334,9 @@ const Conversation = ({
                 onReact={onReact}
                 onOpenActions={setActionsFor}
                 onJumpTo={jumpTo}
+                selectable={selecting}
+                selected={selected.includes(m.id)}
+                onToggleSelect={toggleSelect}
               />
               {/* "Seen" under my latest message once the other person (or someone in the group) opened the chat */}
               {i === chat.messages.length - 1 && m.sentByMe && m.read && (
@@ -279,7 +367,11 @@ const Conversation = ({
         )}
       </div>
 
-      {chat.blocked ? (
+      {selecting ? (
+        <div className="shrink-0 px-5 py-3 pb-safe border-t border-white/10 bg-black/60 backdrop-blur-xl text-center text-sm text-ink-300">
+          Tap messages to select them
+        </div>
+      ) : chat.blocked ? (
         <div className="shrink-0 px-5 py-4 pb-safe border-t border-white/10 bg-black/60 backdrop-blur-xl flex items-center justify-between gap-4">
           <p className="text-sm text-ink-300">You blocked this user.</p>
           <button onClick={onUnblock} className="btn-ghost h-9">Unblock</button>
@@ -314,6 +406,35 @@ const Conversation = ({
         onClose={() => setRecorder(null)}
         onSend={(video) => onSendVideoNote?.(video, takeReply())}
       />
+      <ForwardPicker
+        open={Boolean(forwarding)}
+        count={forwarding?.length ?? 0}
+        chats={forwardTargets ?? []}
+        onClose={() => setForwarding(null)}
+        onForward={async (chatIds, opts) => {
+          const msgs = forwarding;
+          stopSelecting();
+          await onForward?.(msgs, chatIds, opts);
+        }}
+      />
+      <Modal open={confirmBulkDelete} onClose={() => setConfirmBulkDelete(false)} title="Delete messages">
+        <p className="text-sm text-ink-300 leading-relaxed">
+          Delete {selected.length === 1 ? "this message" : `${selected.length} messages`} for everyone in this chat?
+        </p>
+        <div className="grid grid-cols-2 gap-3 mt-6">
+          <button onClick={() => setConfirmBulkDelete(false)} className="btn-ghost">Cancel</button>
+          <button
+            onClick={() => {
+              setConfirmBulkDelete(false);
+              onDeleteMessages?.(selectedMsgs.filter(canDelete).map((m) => m.id));
+              stopSelecting();
+            }}
+            className="btn-solid"
+          >
+            <FiTrash2 size={15} /> Delete
+          </button>
+        </div>
+      </Modal>
       <FileSender open={filesOpen} onClose={() => setFilesOpen(false)} onSend={(files, caption) => onSendFiles(files, caption, takeReply())} />
       <MessageActions
         message={actionsFor}
@@ -334,6 +455,9 @@ const Conversation = ({
           setReplyTo(null);
           setEditing(actionsFor);
         }}
+        canForward={canForward(actionsFor)}
+        onForward={() => setForwarding([actionsFor])}
+        onSelect={() => startSelecting(actionsFor)}
         onDelete={() => {
           const m = actionsFor;
           if (editing?.id === m.id) setEditing(null);

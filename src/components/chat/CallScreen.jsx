@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { motion } from "framer-motion";
-import { FiMic, FiMicOff, FiVolume2, FiPhoneOff, FiPhone, FiVideo, FiVideoOff, FiUsers, FiMessageSquare, FiRefreshCw, FiSmartphone, FiMaximize2 } from "react-icons/fi";
+import { FiMic, FiMicOff, FiVolume2, FiPhoneOff, FiPhone, FiVideo, FiVideoOff, FiUsers, FiMessageSquare, FiRefreshCw, FiSmartphone, FiMaximize2, FiMonitor, FiXCircle } from "react-icons/fi";
 import { playEndTone, startRingback, startRingtone, unlockAudio } from "../../lib/sounds";
 import Avatar from "../ui/Avatar";
 import DisplayName from "../ui/DisplayName";
@@ -57,7 +57,7 @@ const VideoView = ({ track, mirror, className = "" }) => {
 };
 
 /** One person in a group call grid. */
-const Tile = ({ p, profile, mirror }) => (
+const Tile = ({ p, profile, mirror, away }) => (
   <div
     className={`relative overflow-hidden rounded-2xl bg-white/[0.04] border transition-colors duration-200 grid place-items-center min-h-0 ${
       p.speaking ? "border-white shadow-[0_0_0_2px_rgba(255,255,255,0.6)]" : "border-white/10"
@@ -80,6 +80,7 @@ const Tile = ({ p, profile, mirror }) => (
           <FiMicOff size={12} />
         </span>
       )}
+      {away && <span className="shrink-0 px-2 py-1 rounded-full bg-white text-black text-[11px] font-semibold">Away</span>}
     </div>
   </div>
 );
@@ -170,10 +171,19 @@ const CallScreen = ({ call, title, avatarUser, people, onAccept, onDecline, onHa
   };
   const barSlot = typeof document !== "undefined" ? document.getElementById("call-bar-slot") : null;
 
-  const showGrid = call.isGroup && inRoom && lk.state === "connected" && live;
+  // people whose phone paused the app (iPhone) — their sound is paused until they come back
+  const awayNames = [...lk.awayPeers].map((id) => people[id]?.name?.split(" ")[0] ?? "Someone");
+  const awayText = awayNames.length
+    ? `${awayNames.join(", ")} stepped away — sound paused`
+    : null;
+
+  // someone else is sharing their screen -> it becomes the big picture
+  const sharer = lk.remotes.find((p) => p.screenTrack) ?? null;
+  const stageRef = useRef(null);
+  const showGrid = call.isGroup && inRoom && lk.state === "connected" && live && !sharer;
   const remote = lk.remotes[0];
-  const showRemoteVideo = !call.isGroup && Boolean(remote?.videoTrack);
-  const compactHeader = showGrid || showRemoteVideo;
+  const showRemoteVideo = !call.isGroup && Boolean(remote?.videoTrack) && !sharer;
+  const compactHeader = showGrid || showRemoteVideo || Boolean(sharer);
 
   return (
     <>
@@ -181,7 +191,7 @@ const CallScreen = ({ call, title, avatarUser, people, onAccept, onDecline, onHa
       createPortal(
         <MiniCallBar
           title={title}
-          status={statusText}
+          status={awayNames.length ? `${statusText} · ${awayNames.join(", ")} away` : statusText}
           micOn={lk.micOn}
           onToggleMic={lk.toggleMic}
           onExpand={() => setMinimized(false)}
@@ -190,7 +200,8 @@ const CallScreen = ({ call, title, avatarUser, people, onAccept, onDecline, onHa
         barSlot,
       )}
     <motion.div
-      className={`fixed top-0 inset-x-0 h-[var(--screen-height,100dvh)] z-[200] bg-space flex flex-col overflow-hidden pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] ${
+      data-theme="dark"
+      className={`fixed top-0 inset-x-0 h-[var(--screen-height,100dvh)] z-[200] bg-space text-ink-100 flex flex-col overflow-hidden pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] ${
         minimized ? "invisible pointer-events-none" : ""
       }`}
       aria-hidden={minimized || undefined}
@@ -279,6 +290,21 @@ const CallScreen = ({ call, title, avatarUser, people, onAccept, onDecline, onHa
           {statusText}
         </p>
         {lk.error && <p className="mt-4 max-w-sm text-sm text-ink-200 border border-white/20 px-4 py-2">{lk.error}</p>}
+        {inRoom && awayText && (
+          <p className="mt-4 inline-flex items-center gap-2 px-4 py-2 rounded-full bg-white text-black text-sm font-semibold animate-fade-up">
+            <FiMicOff size={14} /> {awayText}
+          </p>
+        )}
+        {inRoom && lk.resumedNotice && (
+          <p className="mt-4 max-w-sm px-4 py-2 rounded-full bg-white/10 border border-white/20 text-sm text-white animate-fade-up">
+            Your mic was paused while OSNO was in the background
+          </p>
+        )}
+        {inRoom && lk.isIOS && !awayText && !lk.resumedNotice && (
+          <p className="mt-3 max-w-xs text-[12px] leading-snug text-ink-400">
+            Keep OSNO open — on iPhone, leaving the app pauses your mic
+          </p>
+        )}
         {inRoom && lk.audioBlocked && (
           <button
             onClick={() => {
@@ -292,15 +318,45 @@ const CallScreen = ({ call, title, avatarUser, people, onAccept, onDecline, onHa
         )}
       </div>
 
+      {/* I'm sharing my screen */}
+      {lk.screenOn && (
+        <div className="relative z-20 mx-auto mb-3 flex items-center gap-3 px-4 py-2 rounded-full bg-white text-black text-sm font-semibold animate-fade-up">
+          <span className="w-2 h-2 rounded-full bg-red-500 animate-pulse" /> You&apos;re sharing your screen
+          <button onClick={lk.toggleScreen} className="flex items-center gap-1 underline underline-offset-2">
+            <FiXCircle size={14} /> Stop
+          </button>
+        </div>
+      )}
+
+      {/* someone else's screen */}
+      {sharer && (
+        <div ref={stageRef} className="relative flex-1 min-h-0 mx-3 sm:mx-6 rounded-2xl overflow-hidden bg-[#000] border border-white/10">
+          <VideoView track={sharer.screenTrack} className="absolute inset-0 w-full h-full object-contain" />
+          <div className="absolute left-3 top-3 right-3 flex items-center justify-between gap-2">
+            <span className="max-w-full truncate px-3 py-1 rounded-full bg-black/60 backdrop-blur-md text-[12px] text-white flex items-center gap-1.5">
+              <FiMonitor size={12} /> {people[sharer.id]?.name ?? sharer.name} is sharing their screen
+            </span>
+            <button
+              onClick={() => (document.fullscreenElement ? document.exitFullscreen() : stageRef.current?.requestFullscreen?.())}
+              className="w-9 h-9 shrink-0 grid place-items-center rounded-full bg-black/60 text-white"
+              aria-label="Full screen"
+              title="Full screen"
+            >
+              <FiMaximize2 size={15} />
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* group grid */}
       {showGrid && (
         <div className={`relative flex-1 min-h-0 grid ${gridClass(lk.participants.length)} auto-rows-fr gap-2 sm:gap-3 px-3 sm:px-6`}>
           {lk.participants.map((p) => (
-            <Tile key={p.id} p={p} profile={people[p.id]} mirror={p.isLocal && lk.facing === "user"} />
+            <Tile key={p.id} p={p} profile={people[p.id]} mirror={p.isLocal && lk.facing === "user"} away={lk.awayPeers.has(p.id)} />
           ))}
         </div>
       )}
-      {(showRemoteVideo || (showGrid === false && compactHeader)) && <div className="flex-1" />}
+      {!sharer && (showRemoteVideo || (showGrid === false && compactHeader)) && <div className="flex-1" />}
 
       {/* controls */}
       <div className={`relative shrink-0 pt-4 pb-8 ${T}pb-14 flex items-start justify-center gap-4 sm:gap-10`}>
@@ -328,6 +384,11 @@ const CallScreen = ({ call, title, avatarUser, people, onAccept, onDecline, onHa
             <RoundAction onClick={onHangUp} label={call.isGroup ? "Leave" : "End"} filled>
               <FiPhoneOff size={26} />
             </RoundAction>
+            {lk.canShareScreen && inRoom && (
+              <Control active={lk.screenOn} onClick={lk.toggleScreen} label={lk.screenOn ? "Stop share" : "Share"}>
+                <FiMonitor size={22} />
+              </Control>
+            )}
             <Control active={lk.output === "speaker"} onClick={lk.toggleOutput} label={lk.output === "speaker" ? "Speaker" : "Phone"}>
               {lk.output === "speaker" ? <FiVolume2 size={22} /> : <FiSmartphone size={22} />}
             </Control>

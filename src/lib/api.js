@@ -45,6 +45,7 @@ export const toUiMessage = (row, myId) => ({
   locked: row._e2ee && row._e2ee !== "ok" ? row._e2ee : null,
   fileKey: row._fk,
   fileIv: row._fiv,
+  forwardedFrom: row._fw ?? null, // { n: original sender's name | null when hidden }
   // only present when loaded with reactions; { userId: emoji }
   ...(row.message_reactions ? { reactions: reactionsMap(row.message_reactions) } : {}),
 });

@@ -3,20 +3,13 @@ export default {
   content: ["./index.html", "./src/**/*.{js,ts,jsx,tsx}"],
   theme: {
     extend: {
+      // Monochrome palette as CSS variables, so the light theme can flip it (see src/index.css).
       colors: {
-        ink: {
-          950: "#000000",
-          900: "#0a0a0a",
-          850: "#0f0f10",
-          800: "#141415",
-          700: "#1c1c1e",
-          600: "#2a2a2d",
-          500: "#3a3a3d",
-          400: "#6b6b70",
-          300: "#9a9aa0",
-          200: "#c8c8cc",
-          100: "#e9e9ec",
-        },
+        white: "rgb(var(--c-white) / <alpha-value>)",
+        black: "rgb(var(--c-black) / <alpha-value>)",
+        ink: Object.fromEntries(
+          [950, 900, 850, 800, 700, 600, 500, 400, 300, 200, 100].map((n) => [n, `rgb(var(--ink-${n}) / <alpha-value>)`]),
+        ),
       },
       fontFamily: {
         sans: ['"Barlow"', "system-ui", "sans-serif"],

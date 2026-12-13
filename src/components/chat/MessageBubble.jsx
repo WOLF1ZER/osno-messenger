@@ -1,6 +1,6 @@
 import { useRef } from "react";
 import { motion, useMotionValue, useTransform } from "framer-motion";
-import { FiFileText, FiDownload, FiCornerUpLeft, FiSmile, FiLock } from "react-icons/fi";
+import { FiFileText, FiDownload, FiCornerUpLeft, FiCornerUpRight, FiSmile, FiLock, FiCheck } from "react-icons/fi";
 import { IoCheckmarkDone, IoCheckmark, IoTimeOutline, IoAlertCircleOutline } from "react-icons/io5";
 import AudioMessage from "./AudioMessage";
 import VideoNoteMessage from "./VideoNoteMessage";
@@ -63,6 +63,7 @@ const Quote = ({ quote, name, mine, onClick }) => (
 
 const MessageBubble = ({
   message, grouped, senderName, myId, quote, quoteName, highlighted, onReply, onReact, onOpenActions, onJumpTo,
+  selectable = false, selected = false, onToggleSelect,
 }) => {
   const mine = message.sentByMe;
   const locked = Boolean(message.locked);
@@ -76,7 +77,8 @@ const MessageBubble = ({
 
   if (message.type === "system") return <SystemNote message={message} senderName={senderName} />;
 
-  const canAct = !message.pending && !message.failed;
+  const canAct = !message.pending && !message.failed && !selectable;
+  const fwName = typeof message.forwardedFrom?.n === "string" ? message.forwardedFrom.n.slice(0, 64) : null;
 
   // long-press (phones) opens the actions menu
   const startPress = (e) => {
@@ -96,8 +98,31 @@ const MessageBubble = ({
   return (
     <div
       data-mid={message.id}
-      className={`group relative flex flex-col ${mine ? "items-end" : "items-start"} ${grouped ? "mt-1" : "mt-4"} animate-fade-up`}
+      onClickCapture={
+        selectable
+          ? (e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              onToggleSelect?.(message);
+            }
+          : undefined
+      }
+      aria-selected={selectable ? selected : undefined}
+      className={`group relative flex flex-col ${mine ? "items-end" : "items-start"} ${grouped ? "mt-1" : "mt-4"} animate-fade-up ${
+        selectable ? `cursor-pointer -mx-2 pl-10 pr-2 py-0.5 rounded-xl transition-colors ${selected ? "bg-white/[0.07]" : ""}` : ""
+      }`}
     >
+      {/* selection tick */}
+      {selectable && (
+        <span
+          className={`absolute left-2 top-1/2 -translate-y-1/2 w-6 h-6 rounded-full grid place-items-center border transition-colors ${
+            selected ? "bg-white border-white text-black" : "border-white/30 bg-black/30"
+          }`}
+          aria-hidden="true"
+        >
+          {selected && <FiCheck size={14} strokeWidth={3} />}
+        </span>
+      )}
       {senderName && !mine && !grouped && (
         <span className="ml-3 mb-1 text-[11px] font-semibold uppercase tracking-wider text-ink-300 max-w-[70%] truncate">{senderName}</span>
       )}
@@ -109,7 +134,7 @@ const MessageBubble = ({
         </motion.span>
       )}
 
-      <div className={`flex items-center gap-1 max-w-full ${mine ? "flex-row-reverse" : ""}`}>
+      <div className={`flex items-center gap-1 w-full ${mine ? "flex-row-reverse" : ""}`}>
       <motion.div
         style={{ x }}
         drag={isTouch && canAct ? "x" : false}
@@ -137,6 +162,12 @@ const MessageBubble = ({
               : "bg-white/[0.07] border border-white/10 backdrop-blur-md text-ink-100 rounded-2xl rounded-bl-md"
         } ${highlighted ? "ring-2 ring-white/80 ring-offset-2 ring-offset-black transition-shadow" : ""}`}
       >
+        {message.forwardedFrom && (
+          <p className={`flex items-center gap-1.5 text-[12px] italic mb-1 ${isImage ? "px-2.5 pt-1" : ""} ${mine && !isVideo ? "text-black/55" : "text-ink-400"}`}>
+            <FiCornerUpRight size={12} className="shrink-0" />
+            <span className="truncate">{fwName ? `Forwarded from ${fwName}` : "Forwarded"}</span>
+          </p>
+        )}
         {message.replyTo && (
           <Quote quote={quote} name={quoteName} mine={mine && !isVideo} onClick={() => onJumpTo?.(message.replyTo)} />
         )}

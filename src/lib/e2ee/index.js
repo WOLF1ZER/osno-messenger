@@ -182,6 +182,7 @@ export const openRow = async (row) => {
     duration: result.d ?? row.duration,
     _fk: result.fk,
     _fiv: result.fiv,
+    _fw: result.fw ?? null, // "forwarded from" (inside the encryption, so the server can't see it)
     _e2ee: "ok",
   };
 };

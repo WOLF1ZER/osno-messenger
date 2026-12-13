@@ -1,6 +1,7 @@
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { FiPaperclip, FiSmile, FiMic, FiArrowUp, FiCornerUpLeft, FiX, FiVideo, FiEdit2, FiCheck } from "react-icons/fi";
 import { messagePreview } from "../../lib/format";
+import { useResolvedTheme } from "../../lib/theme";
 
 // The emoji picker is large; load it only when first opened.
 const EmojiPicker = lazy(() => import("emoji-picker-react"));
@@ -30,6 +31,7 @@ const writeStore = (key, value) => {
  * onRecord(mode, { autoStart }) with mode "audio" | "video".
  */
 const Composer = ({ onSendText, onAttach, onRecord, disabled, replyTo, onCancelReply, editing, onSaveEdit, onCancelEdit }) => {
+  const uiTheme = useResolvedTheme();
   const [text, setText] = useState("");
   const [mode, setMode] = useState(() => (readStore(MODE_KEY, "audio") === "video" ? "video" : "audio"));
   const [hint, setHint] = useState("");
@@ -204,7 +206,7 @@ const Composer = ({ onSendText, onAttach, onRecord, disabled, replyTo, onCancelR
               <div className="absolute bottom-full left-0 mb-3 z-40 shadow-2xl animate-fade-up">
                 <Suspense fallback={<div className="glass-strong w-[300px] h-[380px] grid place-items-center eyebrow">Loading…</div>}>
                   <EmojiPicker
-                    theme="dark"
+                    theme={uiTheme}
                     width={300}
                     height={380}
                     lazyLoadEmojis

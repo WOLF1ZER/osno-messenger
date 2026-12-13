@@ -132,6 +132,17 @@ const Messenger = () => {
     [m.users, me.id],
   );
   const activePeer = peerOf(activeChat);
+  // chats you can forward to (name / photo as shown in the list)
+  const forwardTargets = useMemo(
+    () =>
+      m.chats
+        .map((c) => {
+          const p = peerOf(c);
+          return p && { id: c.id, name: p.name, avatar: p.avatar, isGroup: c.isGroup, blocked: c.blocked };
+        })
+        .filter(Boolean),
+    [m.chats, peerOf],
+  );
   const ensureQuotes = m.ensureQuotes;
   const onNeedQuotes = useCallback((ids) => activeId && ensureQuotes(activeId, ids), [activeId, ensureQuotes]);
 
@@ -404,6 +415,12 @@ const Messenger = () => {
       onSendVideoNote={(video, replyTo) => m.sendVideoNote(activeChat.id, video, replyTo)}
       onEditMessage={(msg, text) => m.editMessage(activeChat.id, msg, text)}
       onDeleteMessage={(msg) => m.deleteMessages(activeChat.id, [msg.id])}
+      onDeleteMessages={(ids) => m.deleteMessages(activeChat.id, ids)}
+      forwardTargets={forwardTargets}
+      onForward={async (msgs, chatIds, opts) => {
+        await m.forwardMessages(msgs, chatIds, opts);
+        if (chatIds.length === 1 && chatIds[0] !== activeChat.id) openChat(chatIds[0]);
+      }}
       onSendFiles={(files, caption, replyTo) => m.sendFiles(activeChat.id, files, caption, replyTo)}
       onUnblock={() => m.toggleBlock(activeChat)}
       onLoadOlder={() => m.loadOlder(activeChat.id)}

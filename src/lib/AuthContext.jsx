@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
 import { supabase } from "./supabase";
+import { forgetDevice } from "./e2ee";
 
 const AuthContext = createContext(null);
 
@@ -23,7 +24,11 @@ export const AuthProvider = ({ children }) => {
       await loadProfile(data.session?.user.id);
       if (active) setLoading(false);
     });
-    const { data: sub } = supabase.auth.onAuthStateChange((_event, next) => {
+    let lastUserId = null;
+    const { data: sub } = supabase.auth.onAuthStateChange((event, next) => {
+      // signed out here or from another device ("Devices" -> sign out): the encryption keys leave this device too
+      if (event === "SIGNED_OUT" && lastUserId) forgetDevice(lastUserId);
+      lastUserId = next?.user.id ?? lastUserId;
       setSession(next);
       // defer: Supabase recommends not awaiting other supabase calls inside this callback
       setTimeout(() => loadProfile(next?.user.id), 0);

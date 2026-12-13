@@ -55,6 +55,15 @@ const getPlainUrl = (path, fileKey, fileIv, mimeType) => {
   return p;
 };
 
+/** The original (decrypted) file of a message, e.g. to forward it. */
+export const getPlainBlob = async (message) => {
+  const { localUrl, filePath, fileKey, fileIv, mimeType } = message;
+  if (localUrl) return (await fetch(localUrl)).blob();
+  if (!filePath) throw new Error("This message has no file.");
+  const bytes = await (await fetch(await getUrl(filePath))).arrayBuffer();
+  return fileKey ? decryptFile(bytes, fileKey, fileIv, mimeType || "application/octet-stream") : new Blob([bytes], { type: mimeType || "" });
+};
+
 const cachedNow = (path, encrypted) => {
   if (!path) return null;
   if (encrypted) {
