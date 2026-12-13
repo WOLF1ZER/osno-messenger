@@ -27,6 +27,7 @@ const Avatar = ({ name = "", src, size = "md", online = false, group = false, cl
         />
       ) : (
         <div
+          data-theme="dark" // avatars keep their graphite look in both themes
           className={`${SIZES[size]} rounded-full grid place-items-center font-display font-semibold tracking-wider
             text-white bg-gradient-to-br from-ink-500 via-ink-700 to-ink-900 ring-1 ring-white/15`}
           aria-label={name}
