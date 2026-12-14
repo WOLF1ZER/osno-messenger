@@ -324,6 +324,12 @@ const Profile = ({ me, onSave, onAvatarChange, onAvatarRemove, onChangePassword,
 
         <InstallApp />
 
+        <p className="pt-2 text-center text-xs text-ink-400">
+          <a href="/privacy" target="_blank" rel="noopener" className="underline underline-offset-2 hover:text-white">Privacy Policy</a>
+          {" · "}
+          <a href="/terms" target="_blank" rel="noopener" className="underline underline-offset-2 hover:text-white">Terms of Service</a>
+        </p>
+
         <button onClick={() => setConfirmLogout(true)} className="btn w-full !mt-8 h-12">
           <FiLogOut size={16} /> Log out
         </button>

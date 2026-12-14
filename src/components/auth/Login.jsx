@@ -219,6 +219,11 @@ const Login = () => {
               )}
             </form>
             <SocialLogin onError={setError} />
+            <p className="mt-6 text-center text-xs text-ink-400 leading-relaxed">
+              By continuing you agree to the{" "}
+              <a href="/terms" className="underline underline-offset-2 hover:text-white">Terms</a> and{" "}
+              <a href="/privacy" className="underline underline-offset-2 hover:text-white">Privacy Policy</a>.
+            </p>
           </div>
         </motion.div>
       </div>

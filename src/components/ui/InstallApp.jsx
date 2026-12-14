@@ -47,17 +47,17 @@ const InstallApp = ({ variant = "row" }) => {
 
   return (
     <>
-      <button onClick={onClick} disabled={state === "installed"} className="glass w-full flex items-center justify-between px-5 h-16 group text-left">
-        <span className="flex items-center gap-4">
-          <FiDownload size={18} className="text-ink-300 group-hover:text-white transition-colors" />
-          <span>
+      <button onClick={onClick} disabled={state === "installed"} className="glass w-full flex items-center justify-between gap-4 px-5 py-3.5 min-h-16 group text-left">
+        <span className="flex items-center gap-4 min-w-0 flex-1">
+          <FiDownload size={18} className="shrink-0 text-ink-300 group-hover:text-white transition-colors" />
+          <span className="min-w-0">
             <span className="label text-ink-100 block">{state === "installed" ? "App installed" : "Install app"}</span>
-            <span className="text-[11px] text-ink-400">
+            <span className="block mt-0.5 text-[12px] leading-snug text-ink-400">
               {state === "installed" ? "You're using the OSNO app" : "Standalone app on your phone or computer"}
             </span>
           </span>
         </span>
-        {state === "installed" ? <FiCheck className="text-white" /> : <span className="eyebrow text-white">{state === "available" ? "Install" : "How"}</span>}
+        {state === "installed" ? <FiCheck className="shrink-0 text-white" /> : <span className="shrink-0 eyebrow text-white">{state === "available" ? "Install" : "How"}</span>}
       </button>
       {modal}
     </>
