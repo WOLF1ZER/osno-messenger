@@ -1,5 +1,7 @@
 import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
 import Messenger from "./components/Messenger";
+import PrivacyPolicy from "./components/legal/PrivacyPolicy";
+import Terms from "./components/legal/Terms";
 import EncryptionGate from "./components/security/EncryptionGate";
 import MfaGate from "./components/security/MfaGate";
 import Login from "./components/auth/Login";
@@ -34,6 +36,9 @@ const App = () => {
         <Routes>
           <Route path="/" element={<RequireAuth><MfaGate><EncryptionGate><Messenger /></EncryptionGate></MfaGate></RequireAuth>} />
           <Route path="/login" element={<GuestOnly><Login /></GuestOnly>} />
+          {/* public pages: no login needed (linked from Google sign-in, app stores, the login screen) */}
+          <Route path="/privacy" element={<PrivacyPolicy />} />
+          <Route path="/terms" element={<Terms />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
         <UpdateToast />
