@@ -4,7 +4,7 @@ const Toggle = ({ checked, onChange, label }) => (
     aria-checked={checked}
     aria-label={label}
     onClick={() => onChange(!checked)}
-    className={`relative w-12 h-7 rounded-full border transition-colors duration-300 ${
+    className={`relative shrink-0 w-12 h-7 rounded-full border transition-colors duration-300 ${
       checked ? "bg-white border-white" : "bg-white/5 border-white/20"
     }`}
   >

@@ -156,7 +156,9 @@ export const useCalls = ({ me, ensurePeople, fail }) => {
           }
         }, RING_TIMEOUT_MS);
       } catch (e) {
-        fail(e, "Couldn't start the call");
+        if (e?.code === "42501" || /row-level security/i.test(e?.message ?? "")) {
+          fail(new Error(isGroup ? "You can't start a call in this chat right now." : "Call not possible. This person isn't accepting calls from you."));
+        } else fail(e, "Couldn't start the call");
       }
     },
     [myId, upsertRow, finishLocal, fail],

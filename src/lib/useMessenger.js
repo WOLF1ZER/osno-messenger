@@ -50,6 +50,10 @@ export const useMessenger = (me) => {
   const threadsRef = useRef(threads);
   threadsRef.current = threads;
 
+  // The server refuses to deliver (e.g. the other person blocked you). Say so neutrally —
+  // like other messengers, don't reveal whether it was a block.
+  const isRefused = (err) => err?.code === "42501" || /row-level security/i.test(err?.message ?? "");
+
   const fail = useCallback((err, fallback = "Something went wrong") => {
     console.error(err);
     setError(err?.message || fallback);
@@ -342,7 +346,16 @@ export const useMessenger = (me) => {
         upsertMessages(chatId, [{ ...api.toUiMessage(row, myId), pending: false }]);
       } catch (e) {
         upsertMessages(chatId, [{ ...optimistic, pending: false, failed: true }]);
-        fail(e, "Message not sent");
+        const chat = chatsRef.current.find((c) => c.id === chatId);
+        if (isRefused(e)) {
+          fail(
+            new Error(
+              chat?.isGroup
+                ? "Message not sent. You can't send messages in this chat right now."
+                : "Message not delivered. This person isn't accepting messages from you.",
+            ),
+          );
+        } else fail(e, "Message not sent");
       }
     },
     [myId, upsertMessages, fail],
