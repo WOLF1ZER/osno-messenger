@@ -13,7 +13,14 @@
  *   K is wrapped once per recipient (and for the sender's own key) with
  *   AES-GCM(HKDF(ECDH(ephemeral, recipient))).
  *   Everything is signed with the sender's identity key.
+ *
+ * Post-quantum (hybrid): recipients that have an ML-KEM-768 key (NIST FIPS 203) get their wrap key
+ * from HKDF(ECDH secret ‖ ML-KEM secret), so an attacker must break BOTH — today's computers can't
+ * break ECDH, future quantum computers can't break ML-KEM. The ML-KEM public key is signed by the
+ * identity's ECDSA key, so it's bound to the same fingerprint / security code.
  */
+
+import { ml_kem768 } from "@noble/post-quantum/ml-kem.js";
 
 const subtle = globalThis.crypto.subtle;
 const enc = new TextEncoder();
@@ -57,13 +64,36 @@ export const generateIdentity = async () => {
   ]);
   const encPub = b64(await subtle.exportKey("raw", ecdh.publicKey));
   const sigPub = b64(await subtle.exportKey("raw", ecdsa.publicKey));
+  const fp = await fingerprint(encPub, sigPub);
   return {
     encPriv: ecdh.privateKey,
     sigPriv: ecdsa.privateKey,
     encPub,
     sigPub,
-    fp: await fingerprint(encPub, sigPub),
+    fp,
+    ...(await newKemKeys(ecdsa.privateKey, fp)),
   };
+};
+
+// ---------- post-quantum key (ML-KEM-768) ----------
+const kemStatement = (fp, kemPub) => enc.encode(`osno/v1/kem|${fp}|${kemPub}`);
+
+/** New ML-KEM-768 key pair, signed by the identity's signing key. */
+export const newKemKeys = async (sigPriv, fp) => {
+  const { publicKey, secretKey } = ml_kem768.keygen(randomBytes(64));
+  const kemPub = b64(publicKey);
+  const kemSig = b64(await subtle.sign(SIGN_ALG, sigPriv, kemStatement(fp, kemPub)));
+  return { kemPub, kemSec: secretKey, kemSig };
+};
+
+/** Is this ML-KEM key really signed by the owner of these identity keys? */
+export const verifyKemKey = async (sigPub, fp, kemPub, kemSig) => {
+  try {
+    if (!kemPub || !kemSig || unb64(kemPub).length !== 1184) return false;
+    return await subtle.verify(SIGN_ALG, await importSigPub(sigPub), unb64(kemSig), kemStatement(fp, kemPub));
+  } catch {
+    return false;
+  }
 };
 
 /** Fingerprint of a public identity (hex SHA-256 of both public keys). */
@@ -125,13 +155,21 @@ export const sealBackup = async (identity, recoveryKey, userId) => {
   const iv = randomBytes(12);
   const key = await hkdfAesKey(recoveryBytes(recoveryKey), salt, "osno/v1/backup", ["encrypt"]);
   const [e, s] = await Promise.all([subtle.exportKey("pkcs8", identity.encPriv), subtle.exportKey("pkcs8", identity.sigPriv)]);
-  const plain = enc.encode(JSON.stringify({ e: b64(e), s: b64(s), ep: identity.encPub, sp: identity.sigPub }));
+  const plain = enc.encode(
+    JSON.stringify({
+      e: b64(e),
+      s: b64(s),
+      ep: identity.encPub,
+      sp: identity.sigPub,
+      ...(identity.kemSec && { k: b64(identity.kemSec), kp: identity.kemPub, ks: identity.kemSig }),
+    }),
+  );
   const ct = await subtle.encrypt({ name: "AES-GCM", iv, additionalData: enc.encode(`osno/v1/backup|${userId}`) }, key, plain);
   return { v: VERSION, salt: b64(salt), iv: b64(iv), ct: b64(ct), fp: identity.fp };
 };
 
 /** Open the backup with the recovery key -> identity with NON-extractable private keys. */
-export const openBackup = async (backup, recoveryKey, userId) => {
+export const openBackup = async (backup, recoveryKey, userId, { extractable = false } = {}) => {
   const key = await hkdfAesKey(recoveryBytes(recoveryKey), unb64(backup.salt), "osno/v1/backup", ["decrypt"]);
   let plain;
   try {
@@ -143,9 +181,9 @@ export const openBackup = async (backup, recoveryKey, userId) => {
   } catch {
     throw new Error("That recovery key doesn't match this account.");
   }
-  const { e, s, ep, sp } = JSON.parse(dec.decode(plain));
-  const priv = await importPrivateKeys(e, s, false);
-  return { ...priv, encPub: ep, sigPub: sp, fp: await fingerprint(ep, sp) };
+  const { e, s, ep, sp, k, kp, ks } = JSON.parse(dec.decode(plain));
+  const priv = await importPrivateKeys(e, s, extractable);
+  return { ...priv, encPub: ep, sigPub: sp, fp: await fingerprint(ep, sp), ...(k && { kemSec: unb64(k), kemPub: kp, kemSig: ks }) };
 };
 
 // ---------- size padding (hides how long a message / file really is) ----------
@@ -179,13 +217,19 @@ const toSign = (ctx, e) =>
       e.epk,
       ...Object.keys(e.k)
         .sort()
-        .map((uid) => `${uid}:${e.k[uid].kid}:${e.k[uid].iv}:${e.k[uid].w}`),
+        .map((uid) => `${uid}:${e.k[uid].kid}:${e.k[uid].iv}:${e.k[uid].w}${e.k[uid].kc ? `:${e.k[uid].kc}` : ""}`),
     ].join("|"),
   );
 
-const wrapKeyFor = async (ephPriv, recipientEncPub, messageId, userId, epk, usage) => {
-  const shared = await subtle.deriveBits({ name: "ECDH", public: await importEncPub(recipientEncPub) }, ephPriv, 256);
-  return hkdfAesKey(new Uint8Array(shared), enc.encode(messageId), `osno/v1/wrap|${userId}|${epk}`, [usage]);
+const wrapKeyFor = async (ephPriv, recipientEncPub, messageId, userId, epk, usage, kemSecret) => {
+  const ecdh = new Uint8Array(await subtle.deriveBits({ name: "ECDH", public: await importEncPub(recipientEncPub) }, ephPriv, 256));
+  if (!kemSecret) return hkdfAesKey(ecdh, enc.encode(messageId), `osno/v1/wrap|${userId}|${epk}`, [usage]);
+  // hybrid: both secrets go into the key derivation
+  const combined = concat(ecdh, kemSecret);
+  const key = await hkdfAesKey(combined, enc.encode(messageId), `osno/v2/hybrid-wrap|${userId}|${epk}`, [usage]);
+  ecdh.fill(0);
+  combined.fill(0);
+  return key;
 };
 
 /**
@@ -204,9 +248,12 @@ export const seal = async (payload, recipients, ctx, sender) => {
   const k = {};
   for (const r of recipients) {
     const wiv = randomBytes(12);
-    const wk = await wrapKeyFor(eph.privateKey, r.encPub, ctx.messageId, r.userId, epk, "encrypt");
+    let kem = null;
+    if (r.kemPub) kem = ml_kem768.encapsulate(unb64(r.kemPub)); // post-quantum part
+    const wk = await wrapKeyFor(eph.privateKey, r.encPub, ctx.messageId, r.userId, epk, "encrypt", kem?.sharedSecret);
     const w = await subtle.encrypt({ name: "AES-GCM", iv: wiv, additionalData: aad }, wk, cek);
-    k[r.userId] = { kid: keyId(r.fp), iv: b64(wiv), w: b64(w) };
+    k[r.userId] = { kid: keyId(r.fp), iv: b64(wiv), w: b64(w), ...(kem && { kc: b64(kem.cipherText) }) };
+    kem?.sharedSecret.fill(0);
   }
   cek.fill(0);
 
@@ -237,7 +284,13 @@ export const open = async (envelope, ctx, me, senderSigPub) => {
   const aad = aadFor(ctx);
   try {
     // ECDH is symmetric: my private key + the sender's ephemeral public key give the same secret
-    const key = await wrapKeyFor(me.encPriv, envelope.epk, ctx.messageId, me.userId, envelope.epk, "decrypt");
+    let kemSecret;
+    if (mine.kc) {
+      if (!me.kemSec) throw new DecryptError("not-for-me", "Post-quantum key missing on this device");
+      kemSecret = ml_kem768.decapsulate(unb64(mine.kc), me.kemSec);
+    }
+    const key = await wrapKeyFor(me.encPriv, envelope.epk, ctx.messageId, me.userId, envelope.epk, "decrypt", kemSecret);
+    kemSecret?.fill(0);
     const cek = new Uint8Array(await subtle.decrypt({ name: "AES-GCM", iv: unb64(mine.iv), additionalData: aad }, key, unb64(mine.w)));
     const contentKey = await subtle.importKey("raw", cek, "AES-GCM", false, ["decrypt"]);
     cek.fill(0);

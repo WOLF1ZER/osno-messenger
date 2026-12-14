@@ -1,13 +1,14 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { motion } from "framer-motion";
-import { FiMic, FiMicOff, FiVolume2, FiPhoneOff, FiPhone, FiVideo, FiVideoOff, FiUsers, FiMessageSquare, FiRefreshCw, FiSmartphone, FiMaximize2, FiMonitor, FiXCircle, FiLock } from "react-icons/fi";
+import { FiMic, FiMicOff, FiVolume2, FiPhoneOff, FiPhone, FiVideo, FiVideoOff, FiUsers, FiMessageSquare, FiRefreshCw, FiSmartphone, FiMaximize2, FiMonitor, FiXCircle, FiLock, FiSliders, FiCheck } from "react-icons/fi";
 import { playEndTone, startRingback, startRingtone, unlockAudio } from "../../lib/sounds";
 import Avatar from "../ui/Avatar";
 import DisplayName from "../ui/DisplayName";
 import { useLiveKitRoom } from "../../lib/useLiveKitRoom";
 import { useWakeLock } from "../../lib/wakeLock";
 import { formatDuration } from "../../lib/format";
+import { VOICE_PRESETS, presetById } from "../../lib/voice";
 
 const T = "[@media(min-height:700px)]:"; // roomier spacing on taller screens
 
@@ -115,6 +116,7 @@ const MiniCallBar = ({ title, status, micOn, onToggleMic, onExpand, onHangUp }) 
 
 const CallScreen = ({ call, title, avatarUser, people, onAccept, onDecline, onHangUp, onOpenChat }) => {
   const [minimized, setMinimized] = useState(false);
+  const [voiceMenu, setVoiceMenu] = useState(false);
   const incomingRinging = call.direction === "incoming" && call.status === "ringing";
   const inRoom = call.direction === "outgoing" || call.status === "active";
   const lk = useLiveKitRoom({
@@ -249,6 +251,44 @@ const CallScreen = ({ call, title, avatarUser, people, onAccept, onDecline, onHa
           >
             <FiMessageSquare size={16} /> Chat
           </button>
+          <div className="pointer-events-auto relative ml-auto mr-2">
+            {inRoom && (
+              <button
+                onClick={() => setVoiceMenu((v) => !v)}
+                className={`h-10 pl-3 pr-4 rounded-full flex items-center gap-2 backdrop-blur-md border text-sm ${
+                  lk.voice !== "off" ? "bg-white text-black border-white" : "bg-black/40 border-white/15 text-white"
+                }`}
+                aria-label="Voice changer"
+                aria-expanded={voiceMenu}
+              >
+                <FiSliders size={15} /> {lk.voice === "off" ? "Voice" : presetById(lk.voice).label}
+              </button>
+            )}
+            {voiceMenu && (
+              <div role="menu" className="absolute right-0 top-12 w-60 glass-strong rounded-2xl p-1.5 animate-fade-up">
+                <p className="px-3 pt-2 pb-1 eyebrow">Voice changer</p>
+                {VOICE_PRESETS.map((p) => (
+                  <button
+                    key={p.id}
+                    role="menuitemradio"
+                    aria-checked={lk.voice === p.id}
+                    onClick={() => {
+                      lk.setVoice(p.id);
+                      setVoiceMenu(false);
+                    }}
+                    className="w-full flex items-center justify-between gap-3 px-3 py-2.5 rounded-xl text-left hover:bg-white/10"
+                  >
+                    <span>
+                      <span className="block text-sm text-white">{p.label}</span>
+                      <span className="block text-[11px] text-ink-400">{p.hint}</span>
+                    </span>
+                    {lk.voice === p.id && <FiCheck size={15} className="shrink-0 text-white" />}
+                  </button>
+                ))}
+                <p className="px-3 pt-1 pb-2 text-[11px] text-ink-400">Changed on your device before encryption.</p>
+              </div>
+            )}
+          </div>
           {lk.camOn && lk.canFlip && (
             <button
               onClick={lk.flipCamera}
@@ -308,7 +348,16 @@ const CallScreen = ({ call, title, avatarUser, people, onAccept, onDecline, onHa
             <FiMicOff size={14} /> {awayText}
           </p>
         )}
-        
+        {inRoom && lk.resumedNotice && (
+          <p className="mt-4 max-w-sm px-4 py-2 rounded-full bg-white/10 border border-white/20 text-sm text-white animate-fade-up">
+            Your mic was paused while OSNO was in the background
+          </p>
+        )}
+        {inRoom && lk.isIOS && !awayText && !lk.resumedNotice && (
+          <p className="mt-3 max-w-xs text-[12px] leading-snug text-ink-400">
+            Keep OSNO open — on iPhone, leaving the app pauses your mic
+          </p>
+        )}
         {inRoom && lk.audioBlocked && (
           <button
             onClick={() => {

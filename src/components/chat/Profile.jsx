@@ -10,6 +10,7 @@ import InstallApp from "../ui/InstallApp";
 import NotificationSettings from "./NotificationSettings";
 import EncryptionSettings from "../security/EncryptionSettings";
 import AppearanceSettings from "./AppearanceSettings";
+import VoiceSettings from "./VoiceSettings";
 import TwoStepSettings from "../security/TwoStepSettings";
 import DevicesSettings from "../security/DevicesSettings";
 import SignInMethods from "../security/SignInMethods";
@@ -313,6 +314,7 @@ const Profile = ({ me, onSave, onAvatarChange, onAvatarRemove, onChangePassword,
         </Accordion>
 
         <AppearanceSettings open={open === "appearance"} onToggle={() => toggle("appearance")} />
+        <VoiceSettings open={open === "voice"} onToggle={() => toggle("voice")} />
 
         <p className="eyebrow pt-4 px-1">Security</p>
         <TwoStepSettings open={open === "twostep"} onToggle={() => toggle("twostep")} />

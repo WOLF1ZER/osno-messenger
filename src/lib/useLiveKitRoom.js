@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { ExternalE2EEKeyProvider, Room, RoomEvent, Track, isE2EESupported } from "livekit-client";
 import E2EEWorker from "livekit-client/e2ee-worker?worker";
 import { openCallKey } from "./e2ee";
+import { VoiceProcessor, getVoicePreset, saveVoicePreset } from "./voice";
 import { LIVEKIT_URL } from "./supabase";
 import { getLivekitToken } from "./api";
 
@@ -45,6 +46,10 @@ export const useLiveKitRoom = ({ callId, enabled, video, chatId, callerId, keyEn
   const [camOn, setCamOn] = useState(video);
   const [screenOn, setScreenOn] = useState(false);
   const [encrypted, setEncrypted] = useState(false); // end-to-end encryption is on for this call
+  // voice changer: applied to my microphone on this device, before encryption
+  const [voice, setVoiceState] = useState(getVoicePreset);
+  const voiceRef = useRef(voice);
+  const voiceCtxRef = useRef(null);
   const [speakerOn, setSpeakerOn] = useState(true);
   const [error, setError] = useState(null);
   const [audioBlocked, setAudioBlocked] = useState(false); // browser autoplay policy blocked call sound
@@ -114,6 +119,10 @@ export const useLiveKitRoom = ({ callId, enabled, video, chatId, callerId, keyEn
       .on(RoomEvent.TrackMuted, refresh)
       .on(RoomEvent.TrackUnmuted, refresh)
       .on(RoomEvent.LocalTrackPublished, refresh)
+      .on(RoomEvent.LocalTrackPublished, (pub) => {
+        // the mic can be restarted (e.g. after the app was in the background): keep the voice effect on it
+        if (pub?.source === Track.Source.Microphone && voiceRef.current !== "off") applyVoiceRef.current?.(voiceRef.current);
+      })
       .on(RoomEvent.LocalTrackUnpublished, (pub) => {
         // stopped from the browser's own "Stop sharing" bar
         if (pub?.source === Track.Source.ScreenShare && !cancelled) setScreenOn(false);
@@ -175,6 +184,7 @@ export const useLiveKitRoom = ({ callId, enabled, video, chatId, callerId, keyEn
         if (!cancelled) setAudioBlocked(!room.canPlaybackAudio);
         applyOutput(outputRef.current);
         await room.localParticipant.setMicrophoneEnabled(true);
+        if (voiceRef.current !== "off") await applyVoiceRef.current?.(voiceRef.current);
         if (video) await room.localParticipant.setCameraEnabled(true, { facingMode: "user" });
         detectCameras();
         setState("connected");
@@ -356,6 +366,38 @@ export const useLiveKitRoom = ({ callId, enabled, video, chatId, callerId, keyEn
     }
   }, [camOn, facing, detectCameras]);
 
+  /** Put the voice effect on (or take it off) my microphone track. */
+  const applyVoice = useCallback(async (presetId) => {
+    const track = roomRef.current?.localParticipant.getTrackPublication(Track.Source.Microphone)?.audioTrack;
+    if (!track?.setProcessor) return;
+    try {
+      if (presetId === "off") {
+        if (track.getProcessor?.() || track.processor) await track.stopProcessor();
+        return;
+      }
+      if (track.processor?.name === "osno-voice" && track.processor.preset?.id === presetId) return; // already on
+      if (!voiceCtxRef.current || voiceCtxRef.current.state === "closed") voiceCtxRef.current = new AudioContext();
+      await track.setAudioContext(voiceCtxRef.current);
+      await track.setProcessor(new VoiceProcessor(presetId));
+    } catch (e) {
+      console.warn("voice changer", e);
+      setError("The voice changer isn't supported in this browser.");
+    }
+  }, []);
+  const applyVoiceRef = useRef(applyVoice);
+  applyVoiceRef.current = applyVoice;
+
+  const setVoice = useCallback(
+    async (presetId) => {
+      voiceRef.current = presetId;
+      setVoiceState(presetId);
+      saveVoicePreset(presetId);
+      await applyVoice(presetId);
+    },
+    [applyVoice],
+  );
+  useEffect(() => () => voiceCtxRef.current?.close().catch(() => {}), []);
+
   /** Share this computer's screen (or a window / tab) with everyone in the call. One person at a time. */
   const toggleScreen = useCallback(async () => {
     const room = roomRef.current;
@@ -394,7 +436,7 @@ export const useLiveKitRoom = ({ callId, enabled, video, chatId, callerId, keyEn
     state, error, participants, remotes, local,
     peerJoined: remotes.length > 0,
     micOn, camOn, speakerOn, audioBlocked, output, facing, canFlip,
-    screenOn, canShareScreen: canShareScreen(), toggleScreen, encrypted,
+    screenOn, canShareScreen: canShareScreen(), toggleScreen, encrypted, voice, setVoice,
     toggleMic, toggleCam, toggleSpeaker, toggleOutput, flipCamera, enableAudio,
     awayPeers, resumedNotice, isIOS: isIOS(),
     audioContainerRef,

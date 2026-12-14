@@ -5,6 +5,9 @@
  *   user's devices (non-extractable) and, encrypted with the user's recovery key, on the server.
  * - Public keys are published in `user_keys`; anyone in a chat encrypts for every member.
  * - Contacts' keys are pinned on first use; a change is shown to the user ("security code changed").
+ * - Post-quantum: each identity also has an ML-KEM-768 key (signed by its ECDSA key). Messages to
+ *   such users are wrapped with ECDH + ML-KEM together. Once a contact was seen with an ML-KEM key,
+ *   sending to them without it is refused (no silent downgrade by the server).
  */
 import * as C from "./crypto";
 import * as KS from "./keystore";
@@ -26,12 +29,16 @@ export const getKeys = async (userIds, { force = false } = {}) => {
   const ids = [...new Set(userIds)].filter(Boolean);
   const stale = ids.filter((id) => force || !keyCache.has(id) || Date.now() - keyCache.get(id).at > KEY_TTL);
   if (stale.length) {
-    const rows = must(await supabase.from("user_keys").select("user_id, fp, enc_pub, sig_pub, is_current").in("user_id", stale));
+    const rows = must(
+      await supabase.from("user_keys").select("user_id, fp, enc_pub, sig_pub, kem_pub, kem_sig, is_current").in("user_id", stale),
+    );
     const fresh = new Map(stale.map((id) => [id, { at: Date.now(), current: null, byKid: new Map() }]));
     for (const r of rows) {
       // never trust the server's fingerprint: recompute it from the keys
       if ((await C.fingerprint(r.enc_pub, r.sig_pub)) !== r.fp) continue;
-      const key = { userId: r.user_id, fp: r.fp, encPub: r.enc_pub, sigPub: r.sig_pub };
+      // the post-quantum key only counts if the identity itself signed it
+      const kemPub = r.kem_pub && (await C.verifyKemKey(r.sig_pub, r.fp, r.kem_pub, r.kem_sig)) ? r.kem_pub : null;
+      const key = { userId: r.user_id, fp: r.fp, encPub: r.enc_pub, sigPub: r.sig_pub, kemPub };
       const entry = fresh.get(r.user_id);
       entry.byKid.set(C.keyId(r.fp), key);
       if (r.is_current) entry.current = key;
@@ -56,22 +63,48 @@ const publish = async (userId, identity, recoveryKey) => {
       p_enc_pub: identity.encPub,
       p_sig_pub: identity.sigPub,
       p_backup: backup,
+      p_kem_pub: identity.kemPub ?? null,
+      p_kem_sig: identity.kemSig ?? null,
     }),
   );
 };
 
-const storeLocally = async (userId, identity, keepOlder = true) => {
-  const locked = { ...(await C.lockPrivateKeys(identity)), encPub: identity.encPub, sigPub: identity.sigPub, fp: identity.fp };
-  const saved = keepOlder ? await KS.loadIdentity(userId) : null;
-  const older = saved ? [saved.current, ...(saved.older ?? [])].filter((k) => k && k.fp !== locked.fp).slice(0, 10) : [];
-  await KS.saveIdentity(userId, { current: locked, older });
-  me = { userId, current: locked, all: [locked, ...older] };
+// on the device the ML-KEM secret is kept encrypted with a device-only key (see keystore)
+const toStored = async (id) => {
+  const { kemSec, ...rest } = id;
+  return kemSec ? { ...rest, kemSealed: await KS.sealLocal(kemSec) } : rest;
+};
+const hydrate = async (stored) => {
+  if (!stored?.kemSealed) return stored;
+  const { kemSealed, ...rest } = stored;
+  try {
+    return { ...rest, kemSec: await KS.openLocal(kemSealed) };
+  } catch {
+    return rest; // device key gone: this device can't use the post-quantum key
+  }
+};
+
+/** Save a (non-extractable) identity as this device's current one; older ones are kept for old messages. */
+const storeIdentity = async (userId, identity) => {
+  const saved = await KS.loadIdentity(userId);
+  const olderStored = saved ? [saved.current, ...(saved.older ?? [])].filter((k) => k && k.fp !== identity.fp).slice(0, 10) : [];
+  await KS.saveIdentity(userId, { current: await toStored(identity), older: olderStored });
+  me = { userId, current: identity, all: [identity, ...(await Promise.all(olderStored.map(hydrate)))] };
   keyCache.delete(userId);
 };
 
+const storeLocally = async (userId, identity) =>
+  storeIdentity(userId, {
+    ...(await C.lockPrivateKeys(identity)),
+    encPub: identity.encPub,
+    sigPub: identity.sigPub,
+    fp: identity.fp,
+    ...(identity.kemSec && { kemPub: identity.kemPub, kemSig: identity.kemSig, kemSec: identity.kemSec }),
+  });
+
 /** New keys + a new recovery key (first start, or "reset"). Returns the recovery key to show ONCE. */
 const createIdentity = async (userId) => {
-  const identity = await C.generateIdentity();
+  const identity = await C.generateIdentity(); // includes the post-quantum key
   const recoveryKey = C.newRecoveryKey();
   await publish(userId, identity, recoveryKey);
   await storeLocally(userId, identity);
@@ -87,10 +120,13 @@ export const initEncryption = async (userId) => {
   me = null;
   const [saved, server] = await Promise.all([
     KS.loadIdentity(userId),
-    supabase.from("user_keys").select("fp").eq("user_id", userId).eq("is_current", true).maybeSingle().then(must),
+    supabase.from("user_keys").select("fp, kem_pub").eq("user_id", userId).eq("is_current", true).maybeSingle().then(must),
   ]);
   if (saved?.current && server?.fp === saved.current.fp) {
-    me = { userId, current: saved.current, all: [saved.current, ...(saved.older ?? [])] };
+    const current = await hydrate(saved.current);
+    // post-quantum protection was turned on from another device: this one needs the updated backup
+    if (server.kem_pub && !current.kemSec) return { status: "needs-restore", hasOlderLocal: true };
+    me = { userId, current, all: [current, ...(await Promise.all((saved.older ?? []).map(hydrate)))] };
     return { status: "ready" };
   }
   if (server?.fp) return { status: "needs-restore", hasOlderLocal: Boolean(saved?.current) };
@@ -101,13 +137,35 @@ export const initEncryption = async (userId) => {
 export const restoreWithRecoveryKey = async (userId, recoveryKey) => {
   const row = must(await supabase.from("key_backups").select("fp, backup").eq("user_id", userId).maybeSingle());
   if (!row) throw new Error("No key backup was found for this account.");
-  const identity = await C.openBackup(row.backup, recoveryKey, userId);
-  // already non-extractable: store as-is
-  const saved = await KS.loadIdentity(userId);
-  const older = saved ? [saved.current, ...(saved.older ?? [])].filter((k) => k && k.fp !== identity.fp).slice(0, 10) : [];
-  await KS.saveIdentity(userId, { current: identity, older });
-  me = { userId, current: identity, all: [identity, ...older] };
-  keyCache.delete(userId);
+  const identity = await C.openBackup(row.backup, recoveryKey, userId); // non-extractable, incl. post-quantum key
+  await storeIdentity(userId, identity);
+};
+
+/** Is post-quantum protection on for my account (on this device)? */
+export const hasPostQuantum = () => Boolean(me?.current.kemSec);
+
+/**
+ * Turn on post-quantum protection for an existing account (keys made before it existed).
+ * Needs the recovery key, because the encrypted backup must also contain the new key.
+ * Fingerprint and security codes stay the same.
+ */
+export const enablePostQuantum = async (userId, recoveryKey) => {
+  if (!me) throw new Error("Encryption isn't unlocked on this device.");
+  if (me.current.kemSec) return;
+  const row = must(await supabase.from("key_backups").select("fp, backup").eq("user_id", userId).maybeSingle());
+  if (!row) throw new Error("No key backup was found for this account.");
+  const backupIdentity = await C.openBackup(row.backup, recoveryKey, userId, { extractable: true });
+  if (backupIdentity.fp !== me.current.fp) {
+    throw new Error("This recovery key belongs to older keys. Create a new recovery key instead (it includes post-quantum protection).");
+  }
+  const kem = backupIdentity.kemSec
+    ? { kemPub: backupIdentity.kemPub, kemSec: backupIdentity.kemSec, kemSig: backupIdentity.kemSig }
+    : await C.newKemKeys(me.current.sigPriv, me.current.fp);
+  const backup = await C.sealBackup({ ...backupIdentity, ...kem }, recoveryKey, userId);
+  must(
+    await supabase.rpc("publish_kem_key", { p_fp: me.current.fp, p_kem_pub: kem.kemPub, p_kem_sig: kem.kemSig, p_backup: backup }),
+  );
+  await storeIdentity(userId, { ...me.current, ...kem });
 };
 
 /** Lost the recovery key: new keys. Messages encrypted to the old keys can't be read on new devices. */
@@ -131,13 +189,22 @@ export const myFingerprint = () => me?.current.fp ?? null;
 export const recipientsFor = async (memberIds) => {
   if (!me) throw new Error("Encryption isn't unlocked on this device.");
   const keys = await getKeys(memberIds.filter((id) => id !== me.userId));
-  const recipients = [{ userId: me.userId, encPub: me.current.encPub, fp: me.current.fp }];
+  const recipients = [{ userId: me.userId, encPub: me.current.encPub, fp: me.current.fp, kemPub: me.current.kemSec ? me.current.kemPub : null }];
   const missing = [];
   for (const id of memberIds) {
     if (id === me.userId) continue;
     const k = keys[id]?.current;
-    if (k) recipients.push(k);
-    else missing.push(id);
+    if (!k) {
+      missing.push(id);
+      continue;
+    }
+    // no silent downgrade: if this contact had a post-quantum key before (same keys), it must still be there
+    const pin = await KS.loadPin(me.userId, id);
+    if (pin && pin.fp === k.fp) {
+      if (pin.pq && !k.kemPub) throw new Error("Security check failed: a contact's post-quantum key is missing. Sending was stopped — try again later.");
+      if (!pin.pq && k.kemPub) await KS.savePin(me.userId, id, { ...pin, pq: true });
+    }
+    recipients.push(k);
   }
   return { recipients, missing };
 };
@@ -229,7 +296,7 @@ export const checkContact = async (userId) => {
   if (!key) return { status: "none" };
   const pin = await KS.loadPin(me.userId, userId);
   if (!pin) {
-    await KS.savePin(me.userId, userId, { fp: key.fp, verified: false });
+    await KS.savePin(me.userId, userId, { fp: key.fp, verified: false, pq: Boolean(key.kemPub) });
     return { status: "new", fp: key.fp, verified: false };
   }
   if (pin.fp === key.fp) return { status: "same", fp: key.fp, verified: Boolean(pin.verified) };
@@ -239,7 +306,8 @@ export const checkContact = async (userId) => {
 /** Accept a contact's current key (after a change), optionally as verified. */
 export const trustContact = async (userId, fp, verified = false) => {
   if (!me) return;
-  await KS.savePin(me.userId, userId, { fp, verified });
+  const key = (await getKeys([userId]))[userId]?.current;
+  await KS.savePin(me.userId, userId, { fp, verified, pq: Boolean(key && key.fp === fp && key.kemPub) });
 };
 
 export const safetyNumberWith = async (userId) => {

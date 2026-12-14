@@ -57,3 +57,27 @@ export const removeIdentity = (userId) => del("identity", userId);
 const pinKey = (me, other) => `${me}:${other}`;
 export const loadPin = (me, other) => get("pins", pinKey(me, other));
 export const savePin = (me, other, pin) => put("pins", pinKey(me, other), pin);
+
+// ---------- secrets that WebCrypto can't hold as keys (the ML-KEM secret) ----------
+// They are stored encrypted with a NON-extractable AES key that never leaves this device,
+// so a copy of the browser's storage alone doesn't reveal them.
+const DEVICE_KEY = "__device-key";
+const deviceKey = async () => {
+  let key = await get("identity", DEVICE_KEY);
+  if (!key) {
+    key = await crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
+    await put("identity", DEVICE_KEY, key);
+  }
+  return key;
+};
+
+export const sealLocal = async (bytes) => {
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const ct = await crypto.subtle.encrypt({ name: "AES-GCM", iv, additionalData: new TextEncoder().encode("osno/local") }, await deviceKey(), bytes);
+  return { iv, ct: new Uint8Array(ct) };
+};
+
+export const openLocal = async (sealed) =>
+  new Uint8Array(
+    await crypto.subtle.decrypt({ name: "AES-GCM", iv: sealed.iv, additionalData: new TextEncoder().encode("osno/local") }, await deviceKey(), sealed.ct),
+  );
