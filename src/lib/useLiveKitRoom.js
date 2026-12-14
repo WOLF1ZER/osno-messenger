@@ -367,33 +367,95 @@ export const useLiveKitRoom = ({ callId, enabled, video, chatId, callerId, keyEn
   }, [camOn, facing, detectCameras]);
 
   /** Put the voice effect on (or take it off) my microphone track. */
+  // Browsers (iPhone above all) only let audio processing run after a tap. The effect is only put on
+  // the mic once its audio engine really runs — otherwise the others would hear silence. Until then
+  // the normal voice is sent and the call screen asks for a tap.
+  const [voiceNeedsTap, setVoiceNeedsTap] = useState(false);
+  const pendingVoiceRef = useRef(null);
+
+  const voiceContext = () => {
+    if (!voiceCtxRef.current || voiceCtxRef.current.state === "closed") {
+      voiceCtxRef.current = new AudioContext();
+      // the phone may pause it later (calls, background): fall back to the normal voice, never silence
+      voiceCtxRef.current.onstatechange = () => {
+        const ctx = voiceCtxRef.current;
+        if (!ctx || ctx.state === "running" || ctx.state === "closed") return;
+        ctx.resume().catch(() => {});
+        setTimeout(async () => {
+          if (ctx.state === "running" || voiceRef.current === "off") return;
+          const track = roomRef.current?.localParticipant.getTrackPublication(Track.Source.Microphone)?.audioTrack;
+          if (track?.processor) await track.stopProcessor().catch(() => {});
+          pendingVoiceRef.current = voiceRef.current;
+          setVoiceNeedsTap(true);
+        }, 600);
+      };
+    }
+    return voiceCtxRef.current;
+  };
+
   const applyVoice = useCallback(async (presetId) => {
     const track = roomRef.current?.localParticipant.getTrackPublication(Track.Source.Microphone)?.audioTrack;
     if (!track?.setProcessor) return;
     try {
       if (presetId === "off") {
+        pendingVoiceRef.current = null;
+        setVoiceNeedsTap(false);
         if (track.getProcessor?.() || track.processor) await track.stopProcessor();
         return;
       }
-      if (track.processor?.name === "osno-voice" && track.processor.preset?.id === presetId) return; // already on
-      if (!voiceCtxRef.current || voiceCtxRef.current.state === "closed") voiceCtxRef.current = new AudioContext();
-      await track.setAudioContext(voiceCtxRef.current);
+      const ctx = voiceContext();
+      if (ctx.state !== "running") await ctx.resume().catch(() => {});
+      if (ctx.state !== "running") {
+        pendingVoiceRef.current = presetId; // normal voice until the next tap
+        setVoiceNeedsTap(true);
+        return;
+      }
+      if (track.processor?.name === "osno-voice" && track.processor.preset?.id === presetId && track.processor.ctx === ctx) {
+        setVoiceNeedsTap(false);
+        return; // already on
+      }
+      await track.setAudioContext(ctx);
       await track.setProcessor(new VoiceProcessor(presetId));
+      pendingVoiceRef.current = null;
+      setVoiceNeedsTap(false);
     } catch (e) {
       console.warn("voice changer", e);
-      setError("The voice changer isn't supported in this browser.");
+      setError("The voice changer couldn't start on this device, so your normal voice is used.");
     }
+    // voiceContext only touches refs / setters
+     
   }, []);
   const applyVoiceRef = useRef(applyVoice);
   applyVoiceRef.current = applyVoice;
+
+  // the next tap anywhere (or coming back to the app) turns a waiting voice effect on
+  useEffect(() => {
+    if (!voiceNeedsTap) return;
+    const retry = () => {
+      const id = pendingVoiceRef.current;
+      if (!id) return;
+      voiceContext().resume().catch(() => {}); // must start inside the tap
+      applyVoiceRef.current(id);
+    };
+    const onVisible = () => document.visibilityState === "visible" && retry();
+    window.addEventListener("pointerdown", retry, true);
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      window.removeEventListener("pointerdown", retry, true);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+     
+  }, [voiceNeedsTap]);
 
   const setVoice = useCallback(
     async (presetId) => {
       voiceRef.current = presetId;
       setVoiceState(presetId);
       saveVoicePreset(presetId);
+      if (presetId !== "off") voiceContext().resume().catch(() => {}); // inside the tap that chose it
       await applyVoice(presetId);
     },
+     
     [applyVoice],
   );
   useEffect(() => () => voiceCtxRef.current?.close().catch(() => {}), []);
@@ -436,7 +498,7 @@ export const useLiveKitRoom = ({ callId, enabled, video, chatId, callerId, keyEn
     state, error, participants, remotes, local,
     peerJoined: remotes.length > 0,
     micOn, camOn, speakerOn, audioBlocked, output, facing, canFlip,
-    screenOn, canShareScreen: canShareScreen(), toggleScreen, encrypted, voice, setVoice,
+    screenOn, canShareScreen: canShareScreen(), toggleScreen, encrypted, voice, setVoice, voiceNeedsTap,
     toggleMic, toggleCam, toggleSpeaker, toggleOutput, flipCamera, enableAudio,
     awayPeers, resumedNotice, isIOS: isIOS(),
     audioContainerRef,

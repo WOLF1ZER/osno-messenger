@@ -68,7 +68,8 @@ export class VoiceProcessor {
 
   async init({ track, audioContext }) {
     this.ctx = audioContext;
-    if (this.ctx.state === "suspended") await this.ctx.resume().catch(() => {});
+    if (this.ctx.state !== "running") await this.ctx.resume().catch(() => {});
+    if (this.ctx.state !== "running") throw new Error("audio engine not running"); // never send silence
     this.source = this.ctx.createMediaStreamSource(new MediaStream([track]));
     this.chain = await buildChain(this.ctx, this.preset);
     this.dest = this.ctx.createMediaStreamDestination();
