@@ -391,6 +391,18 @@ const Messenger = () => {
             onAvatarRemove={deleteAvatar}
             onChangePassword={(oldPw, newPw) => api.changePassword(me.email, oldPw, newPw)}
             onLogout={logout}
+            onDeleteAccount={async () => {
+              await api.deleteAccount(); // throws (shown in the dialog) if it fails
+              await forgetPushOnLogout().catch(() => {}); // this device stops listening for notifications
+              await e2ee.forgetDevice(me.id);
+              try {
+                sessionStorage.setItem("osno:account-deleted", "1");
+              } catch {
+                /* ignore */
+              }
+              await signOut().catch(() => {});
+              navigate("/login");
+            }}
             onPrivacyChange={async (patch) => {
               await api.updateMyProfile(me.id, patch);
               await refreshProfile();

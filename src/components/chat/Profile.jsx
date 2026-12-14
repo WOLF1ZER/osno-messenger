@@ -14,6 +14,7 @@ import TwoStepSettings from "../security/TwoStepSettings";
 import DevicesSettings from "../security/DevicesSettings";
 import SignInMethods from "../security/SignInMethods";
 import PrivacySettings from "../security/PrivacySettings";
+import DeleteAccount from "../security/DeleteAccount";
 import Modal from "../ui/Modal";
 import { isUsernameAvailable, USERNAME_RE } from "../../lib/api";
 
@@ -57,7 +58,7 @@ const STATUS_TEXT = {
   error: "Couldn't check right now",
 };
 
-const Profile = ({ me, onSave, onAvatarChange, onAvatarRemove, onChangePassword, onLogout, onPrivacyChange }) => {
+const Profile = ({ me, onSave, onAvatarChange, onAvatarRemove, onChangePassword, onLogout, onPrivacyChange, onDeleteAccount }) => {
   const fileId = useId();
   const menuRef = useRef(null);
   const [open, setOpen] = useState(null);
@@ -333,6 +334,7 @@ const Profile = ({ me, onSave, onAvatarChange, onAvatarRemove, onChangePassword,
         <button onClick={() => setConfirmLogout(true)} className="btn w-full !mt-8 h-12">
           <FiLogOut size={16} /> Log out
         </button>
+        <DeleteAccount onDelete={onDeleteAccount} />
       </div>
       </div>
       <Modal open={confirmLogout} onClose={() => setConfirmLogout(false)} title="Log out">

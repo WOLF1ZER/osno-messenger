@@ -18,7 +18,17 @@ const Login = () => {
   const [form, setForm] = useState({ nickname: "", email: "", password: "" });
   const [showPw, setShowPw] = useState(false);
   const [error, setError] = useState("");
-  const [notice, setNotice] = useState("");
+  const [notice, setNotice] = useState(() => {
+    try {
+      if (sessionStorage.getItem("osno:account-deleted")) {
+        sessionStorage.removeItem("osno:account-deleted");
+        return "Your account and its data were deleted.";
+      }
+    } catch {
+      /* ignore */
+    }
+    return "";
+  });
   const isLogin = mode === "login";
 
   const set = (k) => (e) => {

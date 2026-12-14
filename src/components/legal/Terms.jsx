@@ -49,7 +49,7 @@ const Terms = () => (
     <H>Suspension and closing accounts</H>
     <P>
       We may suspend or close accounts that break these terms or the law, or to protect users or the service. You can stop using{" "}
-      {LEGAL.appName} at any time and ask us to delete your account at <Mail to={LEGAL.contactEmail} />.
+      {LEGAL.appName} at any time and delete your account in Profile → Delete account (or ask us at <Mail to={LEGAL.contactEmail} />).
     </P>
 
     <H>The service</H>

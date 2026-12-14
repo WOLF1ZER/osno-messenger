@@ -327,6 +327,21 @@ export const removeAvatar = async (userId, currentUrl) => {
   if (oldPath) await supabase.storage.from(AVATARS).remove([oldPath]);
 };
 
+/** Permanently delete my account (server function; needs two-step login if it's on). */
+export const deleteAccount = async () => {
+  const { data, error } = await supabase.functions.invoke("delete-account", { body: { confirm: "DELETE" } });
+  if (error) {
+    let msg = "Couldn't delete the account.";
+    try {
+      msg = (await error.context?.json?.())?.error ?? msg;
+    } catch {
+      /* keep the default */
+    }
+    throw new Error(msg);
+  }
+  return data;
+};
+
 export const changePassword = async (email, oldPassword, newPassword) => {
   const check = await supabase.auth.signInWithPassword({ email, password: oldPassword });
   if (check.error) throw new Error("Current password is incorrect.");

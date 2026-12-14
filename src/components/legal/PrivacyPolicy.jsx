@@ -96,8 +96,10 @@ const PrivacyPolicy = () => (
     <H>Your rights</H>
     <P>
       You can ask to access, correct, export or delete your data, to restrict or object to its use, and you can complain to your data
-      protection authority. Many things you can do yourself in the app (profile, privacy settings, devices, deleting messages). To delete
-      your account or for any other request, write to <Mail to={LEGAL.contactEmail} />; we answer within 30 days.
+      protection authority. Many things you can do yourself in the app (profile, privacy settings, devices, deleting messages). You can
+      delete your account at any time in <B>Profile → Delete account</B>; this removes your profile, keys, one-to-one chats and the
+      messages and files you sent. If you can&apos;t sign in anymore, or for any other request, write to <Mail to={LEGAL.contactEmail} />; we
+      answer within 30 days.
     </P>
     <P>
       Because messages are end-to-end encrypted, we cannot hand over or restore their contents — not to you, and not to anyone else.
